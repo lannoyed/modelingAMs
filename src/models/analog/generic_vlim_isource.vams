@@ -1,0 +1,172 @@
+// generic_vlim_isource.vams -- voltage-limited (compliance-limited) current
+// source, two-terminal, conservative.
+//
+// Purpose: deliver a programmed current `iset` out of `p` into the external
+// circuit for as long as the terminal voltage V(p,n) stays inside the
+// compliance window [vlim_lo : vlim_hi]. Once the load would push the terminal
+// past a rail, the block stops behaving as a current source and behaves as a
+// voltage source at that rail with output resistance `rcomp` -- the standard
+// SMU / bias-source / stimulator-output-stage behavior.
+//
+// Why this formulation (the "why", not the syntax):
+//   The obvious implementation -- compute the current, then clip it with an
+//   `if` -- is the single most common cause of "no convergence at time X" in
+//   this class of model. Two better ideas, composed:
+//
+//   1. A compliance limit is not a post-hoc clip, it is a SECOND OPERATING
+//      LINE in the V-I plane. The block's characteristic is the lower
+//      envelope of
+//         the current-source line       I = iset                (flat)
+//         the rail-regulator line       I = (vlim_hi - V)/rcomp (slope -gcomp)
+//      and the upper envelope of that with the lower-rail line
+//         I = (vlim_lo - V)/rcomp.
+//      Selecting the envelope, rather than clipping a value, is what makes the
+//      compliance region a real regulator with a finite output impedance
+//      instead of a numerically flat ceiling.
+//
+//   2. Take those envelopes with SMOOTH min/max, not `min`/`max`/`if`:
+//         smoothmin(a,b) = 0.5*(a + b - sqrt((a-b)^2 + eps^2))
+//         smoothmax(a,b) = 0.5*(a + b + sqrt((a-b)^2 + eps^2))
+//      Bounded first derivative everywhere, sqrt argument strictly positive by
+//      construction (no negative-radicand hazard), and no exp()/overflow --
+//      unlike a softplus or a log-sum-exp blend. Deviation from the exact
+//      corner is eps/2 AT the corner and falls off as eps^2/(4*delta) away
+//      from it, so the constant-current region is clean.
+//
+//   Both envelope lines are non-increasing in V(p,n) and `iset` is flat in
+//   V(p,n), so the composed characteristic is monotone non-increasing: the
+//   branch always presents a NON-NEGATIVE incremental conductance to the
+//   solver. That is the property that matters. The tempting alternative --
+//   folding the delivered current back toward zero above the limit -- creates
+//   a negative-conductance segment, hence multiple DC solutions and a Newton
+//   iteration that ping-pongs between them. This model has exactly one
+//   solution for any load.
+//
+//   Smoothing is specified in the CURRENT domain (`ismooth`, floored by
+//   `ismooth_abs` and scaled by `ismooth_rel*|iset|`), not the voltage domain.
+//   A voltage-domain knee (the usual tanh((V-vlim)/vknee) idiom) leaks a
+//   current gcomp*vknee^2/(4*delta) back into the constant-current region that
+//   has nothing to do with the programmed current -- fine for a 1 A source,
+//   fatal for a 1 nA one. Scaling the knee to |iset| makes the model behave
+//   identically across ten decades of programmed current.
+//
+// LRM/Symphony features used: conservative `electrical` branch contributions
+// (`<+`); `transition()` applied to the enable at the point of use, relying on
+// Symphony's automatic D2A connect module for the `en` wire (no
+// project-specific connect module -- see pitfalls/connect_rules.md); `ddt()`
+// for the output capacitance. Deliberately NO `$discontinuity`: nothing in
+// this model steps, so announcing a discontinuity would only cost the solver a
+// pointless re-evaluation.
+//
+// Range guards: sub-module (meant to be instantiated with per-instance
+// overrides), so the ANSI header stays bare -- no `from`/`exclude` -- and
+// ranges are checked at runtime in a plain `initial` block, kept out of the
+// module's single `analog` block (Symphony accepts exactly one). See
+// pitfalls/parameters.md.
+//
+// Limitations:
+//   - `rcomp` is a lumped compliance-regulator output resistance; there is no
+//     compliance-loop dynamics (no bandwidth, no overshoot on entering
+//     compliance, no recovery time leaving it). Entering compliance here is
+//     instantaneous up to the node time constant rcomp*cout.
+//   - No supply ports and no supply-referred headroom: the compliance window
+//     is a pair of parameters, not a function of a rail node. Reference it to
+//     your actual rails when you instantiate.
+//   - `rout` is a fixed linear Norton resistance -- no Early-effect curvature,
+//     no rout degradation near the rails.
+//   - No noise, no temperature coefficient, no mismatch.
+//   - `n` still needs a DC path to ground in the enclosing circuit; `rout`
+//     ties p to n, not to any global reference.
+
+`timescale 1ns / 1ps
+
+`include "disciplines.vams"
+`include "constants.vams"
+
+module generic_vlim_isource #(
+    parameter real iset        = 1e-3,   // programmed output current [A], out of p; negative sinks
+    parameter real vlim_hi     = 3.0,    // upper compliance limit on V(p,n) [V]; must be > vlim_lo
+    parameter real vlim_lo     = -3.0,   // lower compliance limit on V(p,n) [V]; must be < vlim_hi
+    parameter real rout        = 1e6,    // Norton output resistance in the constant-current region [Ohm]; must be > 0
+    parameter real rcomp       = 10e-3,  // compliance-regulator output resistance [Ohm]; must be > 0
+    parameter real cout        = 1e-12,  // output capacitance p->n [F]; must be >= 0
+    parameter real ismooth_abs = 1e-12,  // absolute floor on the corner-smoothing current [A]; must be > 0
+    parameter real ismooth_rel = 1e-3,   // corner smoothing as a fraction of |iset|; must be >= 0
+    parameter real trise       = 1e-9,   // enable turn-on edge [s]; must be > 0
+    parameter real tfall       = 1e-9    // enable turn-off edge [s]; must be > 0
+) (
+    inout p, n,
+    input wire en
+);
+  electrical p, n;
+
+  // Parameter-time constants: computed once at elaboration, never per analog step.
+  localparam real gout     = 1.0 / rout;
+  localparam real gcomp    = 1.0 / rcomp;   // slope of both rail-regulator lines [S]
+  localparam real iset_mag = (iset >= 0.0) ? iset : -iset;
+  // Corner smoothing tracks the programmed current so the model behaves the
+  // same at 1 nA and at 1 A; the absolute floor keeps it nonzero (and so the
+  // sqrt differentiable) when iset is 0.
+  localparam real ismooth  = (ismooth_abs > ismooth_rel * iset_mag)
+                             ? ismooth_abs : ismooth_rel * iset_mag;
+
+  real vpn;      // terminal voltage [V]
+  real ien;      // enable-gated programmed current [A]
+  real ihi;      // upper-rail regulator line [A]
+  real ilo;      // lower-rail regulator line [A]
+  real isrc;     // delivered current, out of p [A]
+  real d;        // line separation, argument of the smoothing sqrt [A]
+
+  // Guards: plain `initial`, never `analog` -- one analog block per module.
+  // $error on a bad override rather than a substituted default: a bad
+  // parameter is a configuration mistake, not a recoverable runtime state.
+  initial begin
+    if (vlim_hi <= vlim_lo)
+      $error("generic_vlim_isource %m: vlim_hi=%g must be > vlim_lo=%g", vlim_hi, vlim_lo);
+    if (rout <= 0.0)
+      $error("generic_vlim_isource %m: rout=%g out of range (0:inf)", rout);
+    if (rcomp <= 0.0)
+      $error("generic_vlim_isource %m: rcomp=%g out of range (0:inf)", rcomp);
+    if (cout < 0.0)
+      $error("generic_vlim_isource %m: cout=%g out of range [0:inf)", cout);
+    if (ismooth_abs <= 0.0)
+      $error("generic_vlim_isource %m: ismooth_abs=%g out of range (0:inf)", ismooth_abs);
+    if (ismooth_rel < 0.0)
+      $error("generic_vlim_isource %m: ismooth_rel=%g out of range [0:inf)", ismooth_rel);
+    if (trise <= 0.0)
+      $error("generic_vlim_isource %m: trise=%g out of range (0:inf)", trise);
+    if (tfall <= 0.0)
+      $error("generic_vlim_isource %m: tfall=%g out of range (0:inf)", tfall);
+  end
+
+  analog begin
+    vpn = V(p, n);
+
+    // en === 1 falls through to "off" on x/z: an unresolved digital side must
+    // not silently energize an output stage.
+    ien = iset * transition((en === 1) ? 1.0 : 0.0, 0, trise, tfall);
+
+    // The two rail-regulator operating lines [A]. Both have slope -gcomp in
+    // V(p,n): far inside the compliance window they are enormous (positive for
+    // ihi, negative for ilo) and the envelopes below select `ien` untouched.
+    ihi = (vlim_hi - vpn) * gcomp;
+    ilo = (vlim_lo - vpn) * gcomp;
+
+    // smoothmin(ien, ihi): hand over to the upper-rail regulator as V(p,n)
+    // rises toward vlim_hi. Settles at V(p,n) = vlim_hi - iset*rcomp.
+    d    = ien - ihi;
+    isrc = 0.5 * (ien + ihi - sqrt(d*d + ismooth*ismooth));
+
+    // smoothmax(isrc, ilo): the mirror case -- the external circuit dragging
+    // V(p,n) below vlim_lo, where the block must source (or stop sinking) to
+    // hold the lower rail. vlim_lo < vlim_hi is guarded above, so this can
+    // never undo the upper clamp.
+    d    = isrc - ilo;
+    isrc = 0.5 * (isrc + ilo + sqrt(d*d + ismooth*ismooth));
+
+    // Sign convention: I(p,n) is the current flowing INTO p through the
+    // branch, so sourcing `isrc` out of p is a contribution of -isrc.
+    // Units: [A] = [A] + [S]*[V] + [F]*[V]/[s].
+    I(p, n) <+ -isrc + vpn * gout + ddt(cout * vpn);
+  end
+endmodule
