@@ -105,6 +105,13 @@ docs/               Per-model strategy notes
    exercise, and which behavior each sequence is meant to expose. Prose + tables, not
    code. Save to `stimuli/<block>.md`.
 
+## Before you present work
+Run `sh scripts/check_all.sh` and fix everything it reports. There is no CI, so
+this script is the entire enforcement story. It proves the structural rules, and
+that every LRM citation you wrote actually says what you claim, in the clause you
+claim. Look clauses up with `python3 scripts/lrm_lookup.py <term>` — it prints
+the citation in the form the checker verifies.
+
 ## Interaction style
 - Direct and insightful. Challenge quick/lumped shortcuts when a conservative
   formulation is more correct; explain the tradeoff.

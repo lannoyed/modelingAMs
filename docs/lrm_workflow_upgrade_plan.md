@@ -1,7 +1,9 @@
 # Implementation plan — workflow upgrade after the LRM landed
 
-Status: **approved, not started.** Date: 2026-07-28.
-Maintainer decisions D1–D4 folded in (§7); no open questions remain.
+Status: **implemented, 2026-07-28.** All nine items landed; see the CHANGELOG
+entry of the same date. Kept as the design record — the reasoning behind each
+item, and §8 below on what implementation proved wrong about it.
+Maintainer decisions D1–D4 folded in (§7).
 
 Scope: repo tooling, `CLAUDE.md`, and `.claude/skills/verilog-ams/`. Two
 exceptions touch `src/`: three one-line `` `timescale`` fixes (item I3) and the
@@ -457,3 +459,21 @@ the items above and recorded here so the reasoning is not lost.
 | D4 | `CHANGELOG.md` in A's scan set | **Excluded outright** — not warnings, not scanned. It is append-only history; a checker with no authority over it cannot pressure anyone into rewriting a past entry. | §4.A, §4.I1 |
 
 No open questions remain. The plan is executable as written.
+
+---
+
+## 8. What implementation changed (2026-07-28)
+
+Kept because a plan that is never corrected by contact with the work teaches
+nothing. Everything below is a place this document was wrong or incomplete.
+
+| Plan said | Reality |
+|-----------|---------|
+| §4.A: verify a quote adjacent to its citation | "Adjacent" was far too vague. Paragraph-level association produced **16 false positives on the first run** — Markdown tables have no blank lines, so an entire table was one context. Final rule: table rows are their own contexts, inline quotes must span the citation's line, and only blockquotes may sit below it. |
+| §4.A: normalize whitespace and de-hyphenate | Necessary, not sufficient. Also needed: **elisions and bracketed substitutions as wildcards** (repo prose quotes the LRM as `"...blocks... in the order that [they] appear"`), and folding `` ` `` to `'` because the PDF renders Verilog's backtick as a typographic quote — the standard's own text reads "the ‘timescale directive". |
+| §4.A: check quoted spans, including code | Code spans had to be **dropped entirely**. In this repo backticks mark filenames, identifiers and quoted *Symphony error messages* far more often than LRM text, and a tool error beside an LRM citation is not a claim about the LRM. BNF is still verifiable — quote it as a blockquote, where the whitespace-free comparison applies. |
+| §3 F2: filename ≠ clause attribution | Confirmed, and it bit twice more than expected: subsections that start on the *same* PDF page resolved to the earlier one, and full-text search returned the table of contents (which cites nothing and reports a negative printed page). |
+| §4.C: step 4 is slow, gate it if it drags | Wrong. Full reconversion + diff runs in **~2.9 s**. No gating needed. |
+| §4.H: the `std-discipline` check is a regression guard that catches nothing | True as written, but it meant the annex-derived checks would be untested code. They now have their own fixtures and `vams_lint.py --self-test`. |
+| §4.E: expect the retrofit to find a claim that fails | It did: **`` `timescale`` is not a Verilog-AMS construct.** Clause 10 does not define it and LRM-2023 §3.4 defers to IEEE Std 1364. Three model headers now attribute it correctly. It also surfaced that the three all-digital models had **no "LRM/Symphony features" section at all**, contrary to CLAUDE.md's output contract, and that `sc_tripler_top` still referenced the deleted `disciplines.vams`. |
+| Unstated | `vams_lint.py` crashed printing findings for any path outside the repo — latent since it was written, hit the moment a fixture lived elsewhere. |

@@ -28,6 +28,26 @@ under `.claude/skills/` provides vetted pattern skeletons and a self-upgrade loo
 model ends with a `SKILL-UPDATE:` line whose accepted deltas fold back into the skill,
 so the starting point improves over time.
 
+## Checks
+
+    sh scripts/check_all.sh           # everything, stops at the first failure
+    sh scripts/check_all.sh --fast    # skip the PDF reconversion
+
+Run it before committing — there is no CI. Steps 1–4 need nothing but stdlib
+Python; step 5 needs `pypdf` + `poppler-utils` and skips itself with a notice.
+
+| Script | Proves |
+|--------|--------|
+| `vams_lint.py` | Structural rules from CLAUDE.md hold in every model |
+| `lrm_cite_check.py` | Every LRM citation and quoted span in the repo really says that, in that clause |
+| `lrm_symbols.py --check` | The symbol index matches `docs/lrm/` |
+| `lrm_annex_data.py --check` | The linter's keyword/discipline data matches Annexes B and D |
+| `lrm_convert.py --check` | `docs/lrm/` is still a pure function of the PDF — nobody hand-edited ground truth |
+
+Looking something up in the standard:
+
+    python3 scripts/lrm_lookup.py transition    # -> paste-ready citation + quote
+
 ## Conventions
 - Model file == module name; stimulus plan is `stimuli/<block>.md`.
 - Never declare a discipline or nature the standard already defines (Annex D §D.1).

@@ -26,10 +26,12 @@ No testbenches, no driver modules, no analysis setups, no verification. See CLAU
    "when uncertain" is not, and uncertainty is exactly the signal that fails
    quietly.
 5. Produce STRATEGY, IMPLEMENTATION, STIMULI.
-6. Run both checkers on what you emitted and fix every error before presenting:
+6. Check what you emitted and fix every error before presenting:
    - `python3 scripts/vams_lint.py <file>.vams` — structural rules
    - `python3 scripts/lrm_cite_check.py <file>.vams` — every LRM citation and
      quote you wrote actually says that, in that clause
+   - `sh scripts/check_all.sh` before handing the work over — there is no CI,
+     so this is the whole enforcement story
 7. Emit a SKILL-UPDATE candidate (protocol below).
 
 ## LRM ground truth — quote-or-grep rule
