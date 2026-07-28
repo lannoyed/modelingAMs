@@ -30,7 +30,7 @@ section at the bottom, where it cannot be mistaken for grounds to act.
 
 | # | Construct | LRM says | Symphony does | Workaround | Evidence |
 |---|-----------|----------|---------------|------------|----------|
-| 1 | `from`/`exclude` (a `value_range`) inside an ANSI `#( ... )` parameter port list | Legal. LRM-2023 Annex A.2 attaches `value_range` to `param_assignment` itself — `param_assignment ::= parameter_identifier = constant_mintypmax_expression { value_range }` — and that same production is reached from both the ANSI header and a body-level declaration, so the grammar draws no distinction between the two positions | Rejects it at elaboration | Sub-modules keep **bare** ANSI headers and range-guard at runtime in a plain `initial` block with `$error`. `_top` modules are unaffected in practice (see note below) | `generic_switch` (as `sc_switch`), 2026-07-03: `[Failure] Syntax error : received keyword 'from' while expecting ')'` |
+| 1 | `from`/`exclude` (a `value_range`) inside an ANSI `#( ... )` parameter port list | Legal. LRM-2023 Annex A.2 attaches `value_range` to `param_assignment` itself — `param_assignment ::= parameter_identifier = constant_mintypmax_expression { value_range }` — and that same production is reached from both the ANSI header and a body-level declaration, so the grammar draws no distinction between the two positions | Rejects it at elaboration | `generic_*` modules keep **bare** ANSI headers and range-guard at runtime in a plain `initial` block with `$error`. Non-`generic_*` modules declare parameters in the body from a `_PARAM.vams` file and are unaffected — a body declaration is not this construct (see note below) | `generic_switch` (as `sc_switch`), 2026-07-03: `[Failure] Syntax error : received keyword 'from' while expecting ')'` |
 | 2 | More than one `analog` block per module | Legal. LRM-2023 §6.2: "A module definition may have multiple analog blocks... internally combine into a single analog block in the order that [they] appear" | Accepts exactly one | One `initial` block for parameter guards, one `analog` block for the physics — never merged, and never a second `analog` block to hold more guards | `generic_switch`, 2026-07-03, during the parameter-guard work |
 
 ### Row 1: the grammar it contradicts
@@ -43,19 +43,27 @@ body-level declaration reach through the same chain (LRM-2023 Annex A.2):
 
 ### Note on row 1's scope
 
-The failure was reproduced on a **sub-module** with a hand-written ANSI header.
-It was *not* reproduced on a `_top` module whose header is spliced in from a
-`_PARAM.vams` file, and `sc_tripler_top` still carries `from (0:inf)` that way
-today. The two are kept apart deliberately:
+The failure was reproduced on a `generic_*` module with a hand-written ANSI
+header — a `value_range` sitting inside a `#( ... )` list. It was *not*
+reproduced on any body-level declaration, and under the current convention
+(`pitfalls/parameters.md`, 2026-07-28 later entry) it cannot be:
 
-- **`_top`** — terminal, never instantiated with overrides. Keeps
-  `_PARAM.vams` + `from (...)` for elaboration-time bounding.
-- **sub-module** — instantiated with per-instance overrides, which is both
-  where the failure was seen and why the header cannot simply be reshuffled.
+- **non-`generic_*`** (SPICE-facing) — parameters live in `<BLOCK>_PARAM.vams`
+  as `;`-terminated declarations `` `include``d in the **module body**, `from
+  (...)` and all. A body declaration is not the construct this row is about, so
+  the row does not apply to them.
+- **`generic_*`** — ANSI `#( ... )` header, instantiated with per-instance
+  overrides. This is where the failure was seen, and where headers stay bare
+  and the range moves into the runtime guard.
 
-Do not "fix" `_top` modules on the strength of row 1. That is the exact
-over-generalisation the evidence rule exists to prevent. If a `_top` module ever
-does fail this way, reproduce it and add a row.
+Do not widen this row past a `value_range` inside `#( ... )`. Stripping `from`
+from body declarations on the strength of it is the exact over-generalisation
+the evidence rule exists to prevent. If a body-level `from` ever does fail,
+reproduce it and add a row.
+
+*(Historical note: this row was originally scoped in `_top` vs. sub-module
+terms. `_top` is retired; the split is now `generic_*` vs. not, and it lands in
+the same place for the same reason.)*
 
 ---
 

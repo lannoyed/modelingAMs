@@ -11,119 +11,192 @@
 > "correcting" it back on the strength of that table.
 
 ## Rules
-- Declare parameters in the **ANSI-style module header**, not as body statements:
-  ```verilog
-  module foo #(
-      parameter real ron = 50m from (0:inf)
-  ) (
-      inout p, n
-  );
-  ```
-  not
-  ```verilog
-  module foo(p, n);
-    inout p, n;
-    parameter real ron = 50m from (0:inf);
-  ```
-  This is a **house convention**, not a mechanism: the LRM overrides
-  body-declared parameters by name just as happily (LRM-2023 §6.3.3's own
-  example is `vco #(.centerFreq(5000), .convGain(1000)) vco1(lo_out, rf_in);`
-  against a body-declared `vco`). The reason to standardise on it is
-  readability — one place to read a module's whole interface — so default to it
-  for every new module. *The earlier justification here ("named overrides need
-  the ANSI header to bind reliably during Symphony elaboration") was never
-  reproduced and is **SUPERSEDED** — see the 2026-07-28 entry and
-  `../symphony_deviations.md`'s "Suspected" table.*
-- Compute derived, parameter-only constants (a conductance `1/ron`, a corner
-  frequency from other parameters, etc.) as `localparam`, not as a `real`
-  variable recomputed inside `analog` every evaluation:
-  ```verilog
-  localparam real gon = 1.0 / ron;   // once, at elaboration
-  ```
-  not
-  ```verilog
-  analog begin
-    gon = 1.0 / ron;                // recomputed every timestep for nothing
-  ```
-- **Naming convention: `_top` vs. sub-module.** The split is a *substitution
-  boundary*, not a language rule — nothing in the LRM distinguishes the two.
-  A `_top` model exists to **stand in for a SPICE subcircuit**, and that
-  subcircuit brings no parameters with it: swap the netlist for the model and
-  the values it needs come from nowhere. So a `_top` module has to carry its
-  own complete, self-sufficient parameter set, which is exactly what an
-  external `<MODULE_NAME>_PARAM.vams` file is for. A sub-module has the
-  opposite problem — its values always arrive from the parent's instantiation
-  overrides, so owning a defaults file would just duplicate them. Every model
-  is one of the two kinds, named and written accordingly:
-  - **`<block>_top`** — the terminal module a testbench (or a SPICE deck)
-    instantiates in place of a subcircuit; nothing else in the repo
-    instantiates it with overrides. Its parameter set is the *whole* interface
-    the replaced subcircuit lost, so it lives in `<MODULE_NAME>_PARAM.vams`
-    per the convention below, `from (...)` and all, for elaboration-time
-    range checking.
-  - **sub-module** — instantiated inside another module with per-instance
-    named overrides (`#(.ron(ron_tier1), ...)`). Declare its own standalone
-    ANSI parameters with sensible defaults, **no `from`/`exclude`** (row 1 of
-    `../symphony_deviations.md` — the one place the failure reproduced), and
-    range-guard them at runtime instead (see the second 2026-07-03 entry).
-- For a `_top` module with more than a handful of parameters, put the
-  defaults in a sibling `<MODULE_NAME>_PARAM.vams` file and `` `include`` it
-  **directly inside that module's `#( ... )` list**, so each default keeps its
-  own `from (...)` range guard instead of losing it behind a `` `define``:
-  ```verilog
-  // sc_tripler_top_PARAM.vams
-      parameter real c1 = 100n from (0:inf),   // note: comma-separated, no
-      parameter real c2 = 100n from (0:inf)    // trailing comma on the last line
-  ```
-  ```verilog
-  // sc_tripler_top.vams
-  module sc_tripler_top #(
-  `include "sc_tripler_top_PARAM.vams"
-  ) ( ... );
-  ```
-  **Only `` `include`` a `_PARAM.vams` file inside `#( ... )`, never inside the
-  module body.** Its content is a comma-chained run of complete
-  `parameter_declaration`s with no terminating `;`, and that shape is legal
-  *only* inside `module_parameter_port_list` — LRM-2023 §A.1.3:
 
-  > module_parameter_port_list ::= # ( parameter_declaration { , parameter_declaration } )
+### The axis: `generic_*` or not — who supplies the values
+Every model is one of two kinds, and the parameter strategy follows from
+**what sits on the other side of its interface**:
 
-  The module body reaches parameter declarations through a different
-  production, which supplies the `;` itself — LRM-2023 §A.1.4,
-  `non_port_module_item`:
+| | **non-`generic_*`** | **`generic_*`** |
+|---|---|---|
+| Interfaces with | **SPICE** — stands in for a subcircuit | **other models** in this repo |
+| Values come from | nowhere — the subcircuit hands over none | the instantiating model's overrides |
+| So the module | owns a complete set in `<BLOCK>_PARAM.vams` | declares bare defaults, no PARAM file |
+| Header style | non-ANSI ports, `` `include`` in the body | non-ANSI ports, ANSI `#( ... )` parameters |
+| `from (...)` | **yes** — body declarations, no tool problem | **no** — stripped, runtime-guarded |
+
+Nothing in the LRM distinguishes the two; this is a *substitution boundary*.
+Pull a SPICE subcircuit out and drop a model in its place, and the values it
+needs come from nowhere — so a SPICE-facing model has to carry its own
+complete, self-sufficient parameter set. A `generic_*` model has the opposite
+problem: its values always arrive from the parent's overrides, so owning a
+defaults file would only duplicate them.
+
+The `_top` suffix is **retired**. It described only the terminal block, but a
+SPICE-facing model's own sub-blocks face the same substitution boundary and
+follow the same rules — so the useful line is `generic_*` vs. everything else,
+and that is what the name now carries. (`generic_*` models live under
+`src/models/`; the naming, not the directory, is what decides the strategy.)
+
+### Non-`generic_*` (SPICE-facing): `_PARAM.vams`, `;`-terminated, in the body
+```verilog
+// MY_MODEL_PARAM.vams — one complete declaration per line, each `;`-terminated
+parameter real ron = 50e-3 from (0:inf);
+```
+```verilog
+// MY_MODEL.vams
+module MY_MODEL (
+    p, n
+);
+  inout p, n;
+  electrical p, n;
+
+`include "MY_MODEL_PARAM.vams"
+
+  ...
+endmodule
+```
+- The `;` and the body placement go together: a body-level parameter arrives
+  through `non_port_module_item` (LRM-2023 §A.1.4), which supplies the `;`
+  itself —
 
   > | { attribute_instance } parameter_declaration ;
 
-  So splicing the same file into the body will not parse. (The `from`/`exclude`
-  clause those declarations carry hangs off `param_assignment` in §A.2.4 — that
-  is the part that lives in Annex A.2, and the only part; earlier revisions of
-  this file mis-cited both productions above as "Annex A.2".)
+- **Keep `from (...)` here.** Range-bounding at elaboration is the stronger
+  guard, and the Symphony failure that forced bare headers elsewhere
+  (`../symphony_deviations.md` row 1) is specific to a `value_range` inside a
+  `#( ... )` list. A body declaration is not that construct, so this side of
+  the split never had the problem.
+- **Reversal of the previous convention, on purpose.** This file used to say
+  "`` `include`` a `_PARAM.vams` file *only* inside `#( ... )`, never the
+  body". That was correct **for the file shape it described** — a comma-chained
+  run of `parameter_declaration`s with no `;`, which is legal only in
+  `module_parameter_port_list` (LRM-2023 §A.1.3):
 
-  Sub-modules instantiated inside the top block (e.g. `generic_switch`) do
-  **not** include that file themselves — they declare their own standalone
-  ANSI parameters with sensible defaults, and receive the top block's actual
-  values purely through instantiation overrides (`#(.ron(ron_tier1), ...)`).
-  This keeps the parameter-file convention scoped to "one file per `_top`
-  model" rather than a shared global constants file that every module reaches
-  into directly.
+  > module_parameter_port_list ::= # ( parameter_declaration { , parameter_declaration } )
+
+  The shape changed, so the placement flips with it. `;`-terminated
+  declarations belong in the body and *only* the body; comma-chained ones
+  belong in `#( ... )` and only there. Mixing a shape with the wrong site does
+  not parse either way.
+
+### `generic_*`, plain form: ANSI header, no `from`, runtime guard
+```verilog
+module generic_foo #(
+    parameter real ron = 50e-3    // comma-separated, no `;` inside #( ... )
+)(
+    p, n
+);
+  inout p, n;
+  electrical p, n;
+  ...
+endmodule
+```
+- **No `;` between (or after) declarations inside `#( ... )`** — §A.1.3 above
+  chains them with commas. A `;` there is a syntax error, and it is an easy one
+  to write when a single-parameter header looks like a body statement.
+- **No `from`/`exclude`** — row 1 of `../symphony_deviations.md`, the one place
+  the failure actually reproduced. The range moves into the `initial`-block
+  `$error` guard (see the 2026-07-03 entries below).
+
+### `generic_*`, forceable form: when a value must change *during* the run
+A parameter is fixed at elaboration; nothing can move it mid-simulation. When a
+value has to sweep or step within a single run, split it into a parameter that
+carries the default and a variable that carries the live value:
+```verilog
+module generic_foo (
+    p, n
+);
+  inout p, n;
+  electrical p, n;
+
+  parameter real param_ron = 50e-3;   // default, still overridable per instance
+  real ron;                           // live value, forceable from outside
+
+  initial begin
+    ron = param_ron;
+  end
+  ...
+endmodule
+```
+and drive it hierarchically from whatever module owns the experiment:
+```verilog
+module MY_TOP ();
+  electrical p, n;
+
+  initial begin
+    force ifoo.ron = 10e-3;
+  end
+
+  generic_foo ifoo ( .p(p), .n(n) );
+endmodule
+```
+`force` on a variable is a procedural continuous assignment — LRM-2023 §8.5:
+
+> A procedural continuous assignment (which is the assign or force statement; see 9.3 of IEEE Std 1364
+
+and the grammar carries the variable form directly (LRM-2023 §A.6.2):
+
+> | force variable_assignment
+
+Three things this costs, all of them real:
+- **`ron` becomes a digital-domain variable, and must stay one.** Its domain is
+  set by where it is assigned — the `initial` block, i.e. the discrete context
+  (LRM-2023 §7.2.2). The analog block may **read** it freely, but must never
+  assign it:
+
+  > It shall be an error to assign to a given variable in both contexts.
+
+- **No `localparam` derived constants.** `localparam real gon = 1.0/ron;` is
+  impossible once `ron` is a variable — the analog block computes `1.0/ron`
+  every evaluation, and the t=0 `initial` guard cannot see a value forced at
+  t=5µs. If a division, `sqrt`, or `log` reads a forceable variable, bound it
+  where it is *used*, not only where it is seeded.
+- **A forced change is a step, and steps hurt Newton.** LRM-2023 §7.2.1:
+
+  > the derivative with respect to time of a digital value is always
+
+  zero — so a `force` lands on the analog side as an instantaneous jump. Feed
+  it through `transition()` (or announce it with `$discontinuity`) before it
+  reaches a contribution, exactly as a digital control signal would be.
+
+Use the plain form unless the value genuinely has to move mid-run: a parameter
+is bounded at elaboration, costs nothing per timestep, and cannot be changed
+behind the model's back.
+
+### Derived constants
+Compute derived, parameter-only constants (a conductance `1/ron`, a corner
+frequency from other parameters) as `localparam`, not as a `real` variable
+recomputed inside `analog` every evaluation:
+```verilog
+localparam real gon = 1.0 / ron;   // once, at elaboration
+```
+not
+```verilog
+analog begin
+  gon = 1.0 / ron;                // recomputed every timestep for nothing
+```
+This applies to the two fixed-parameter forms above; the forceable form rules
+it out by construction, as noted there.
 
 ## Fast check
-- Every module meant to be instantiated with per-instance parameter overrides:
-  ANSI-style `#( ... )` header, not body-declared `parameter` statements, and
-  no `from`/`exclude` on it (runtime-guarded instead)?
-- `_top` module: named `<block>_top`, parameters sourced from
-  `<block>_top_PARAM.vams` spliced inside `#( ... )` (never the body), each
-  with a `from (...)` guard?
+- Is the module `generic_*` or not? That single question picks the strategy —
+  PARAM file + `from (...)` + body `` `include`` for non-`generic_*`, bare ANSI
+  header + runtime guard for `generic_*`.
+- A `<BLOCK>_PARAM.vams` file: `;`-terminated declarations, `` `include``d in
+  the **body** of its own module, after the port and discipline declarations?
+  Never inside `#( ... )` in this shape, never by a `generic_*` module.
+- A `generic_*` ANSI header: comma-separated, **no `;`**, no `from`/`exclude`,
+  and every parameter it actually reads in a contribution range-guarded in the
+  `initial` block?
 - Any `real` computed from parameters alone and never reassigned inside
   `analog`? Make it a `localparam`.
-- A `<MODULE_NAME>_PARAM.vams` file: is it included only inside its own top
-  module's `#( ... )` list — never inside a module body, never by a
-  sub-module it instantiates?
 - A `localparam` derived from a runtime-guarded parameter (`1.0/ron`,
   `sqrt(x)`, `log(x)`): is the expression defined over the *whole* range an
   override can reach? The `initial`-block guard prints at t=0, after
   elaboration has already evaluated it — it reports the bad value, it does not
   prevent it.
+- A forceable `real`: assigned in exactly one context, bounded where it is
+  *used*, and smoothed before it reaches a contribution?
 
 ## 2026-07-01 — ADD — first stated from `sc_tripler`/`sc_switch` review
 Prior pattern skeletons in this skill (`opamp.md`, `converter.md`, `sensor.md`)
@@ -352,3 +425,55 @@ verifies a quote against its cited clause, and these grammar lines were written
 as inline code, not blockquotes — a bare clause number with nothing quoted next
 to it is invisible to the checker. Quote the production, and the clause number
 gets checked too.
+
+## 2026-07-28 (later) — REVISE — the split is `generic_*` vs. not; `_PARAM.vams` moves into the body; forceable parameters
+Maintainer-stated convention, superseding the naming and the include placement
+in every entry above. The *philosophy* is unchanged — it is still the
+substitution boundary from the entry above that decides everything — but three
+mechanics change, and the Rules section is rewritten around them.
+
+**1. `generic_*` vs. non-`generic_*` replaces `_top` vs. sub-module.** `_top`
+named only the terminal block, which was too narrow: a SPICE-facing model's own
+sub-blocks sit on the same substitution boundary and need the same complete
+parameter set. The line that actually matters is what is on the other side of
+the interface — SPICE (non-`generic_*`, owns a `_PARAM.vams`) or another model
+in this repo (`generic_*`, receives overrides). The `_top` suffix is retired;
+`generic_*` carries the distinction.
+
+**2. `_PARAM.vams` is `;`-terminated and `` `include``d in the module body**,
+after the port and discipline declarations — the reverse of what this file said
+before. Both statements are correct about their own file shape: comma-chained
+declarations are legal only inside `#( ... )` (§A.1.3), `;`-terminated ones only
+in the body (§A.1.4). The shape changed, so the site flips with it. Two things
+fall out, both good: the module keeps a plain non-ANSI header, and `from (...)`
+comes back for SPICE-facing models — the reproduced Symphony failure is a
+`value_range` inside a `#( ... )` list, which a body declaration simply is not.
+So `../symphony_deviations.md` row 1 now bites only on `generic_*` headers,
+which carry no `from` anyway. The workaround and the convention stopped
+fighting each other.
+
+**3. New third form: the forceable parameter.** A parameter cannot move during
+a run. Where a value must (a swept `ron`, a stepped gain), a `generic_*` module
+splits it: `parameter real param_ron` holds the default, `real ron` holds the
+live value, a digital `initial` block seeds one from the other, and an external
+module drives it with `force ifoo.ron = 10e-3;`. LRM-grounded in the Rules
+section: `force` on a variable is a procedural continuous assignment (§8.5,
+deferring to IEEE 1364 §9.3; `force variable_assignment` in §A.6.2), and `ron`
+is then a **discrete-context** variable — the analog block may read it but
+never assign it, since "It shall be an error to assign to a given variable in
+both contexts" (§7.2.2).
+
+Three costs recorded with it, because this form is strictly more dangerous than
+a parameter: no `localparam` can be derived from `ron` (so bound it where it is
+*used* — the t=0 guard cannot see a value forced at t=5µs); a `force` arrives
+on the analog side as an instantaneous step (§7.2.1 — a digital value's time
+derivative is zero), so it needs `transition()` or `$discontinuity` before
+reaching a contribution; and the value can change behind the model's back.
+Plain parameters stay the default.
+
+**Repo state after this entry.** `generic_switch` matches the `generic_*` rules
+(bare ANSI header, `initial` guard) except that its ports are declared in the
+header rather than the body. `sc_tripler_top` and `sc_tripler_top_PARAM.vams`
+predate the convention on all three counts — `_top` name, comma-chained PARAM
+file, `` `include`` inside `#( ... )`. Converting them is mechanical and has not
+been done yet.

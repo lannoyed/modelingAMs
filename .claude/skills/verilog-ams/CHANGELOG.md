@@ -3,6 +3,35 @@
 Each accepted SKILL-UPDATE lands here, newest first.
 Format: `## YYYY-MM-DD — [ADD/REVISE] target — summary`
 
+## 2026-07-28 (last) — REVISE pitfalls/parameters.md, symphony_deviations.md — parameter strategy restated: `generic_*` vs. not
+Maintainer-stated convention. The philosophy is unchanged (the substitution
+boundary decides), but the naming and two mechanics move, so the Rules section is
+rewritten around three forms instead of two.
+
+- **`generic_*` vs. non-`generic_*` replaces `_top` vs. sub-module.** `_top` named
+  only the terminal block; a SPICE-facing model's own sub-blocks sit on the same
+  boundary and need the same self-sufficient parameter set. What matters is
+  what's on the other side of the interface: SPICE (owns `<BLOCK>_PARAM.vams`) or
+  another model (receives overrides).
+- **`_PARAM.vams` is now `;`-terminated and `` `include``d in the module body**,
+  after the port/discipline declarations — the reverse of the previous rule, and
+  correct for the same reason it was: comma-chained declarations are legal only
+  inside `#( ... )` (§A.1.3), `;`-terminated ones only in the body (§A.1.4). The
+  shape changed, so the site flips. `from (...)` comes back for SPICE-facing
+  models, since the reproduced Symphony failure is specific to a `value_range`
+  inside `#( ... )` — deviation row 1 and the convention no longer overlap.
+- **New third form: the forceable parameter.** For a value that must change
+  during a run, a `generic_*` module splits it into `parameter real param_x`
+  (default) and `real x` (live), seeded in a digital `initial` block and driven
+  externally with `force i.x = ...`. Grounded in §8.5 (`force` is a procedural
+  continuous assignment, deferring to IEEE 1364 §9.3), §A.6.2
+  (`force variable_assignment`), and §7.2.2 — `x` is then a discrete-context
+  variable the analog block may read but never assign. Recorded with its three
+  costs: no derived `localparam`, a step the analog side must have smoothed
+  (§7.2.1), and a value that can change behind the model's back.
+- `symphony_deviations.md` row 1 rescoped from `_top`/sub-module to
+  `value_range` inside `#( ... )`, which is what was actually reproduced.
+
 ## 2026-07-28 (later still) — REVISE pitfalls/parameters.md, symphony_deviations.md — LRM audit of the parameter rules
 First full pass of `parameters.md` against the populated `docs/lrm/`. No model
 code changed: `generic_switch`'s parameter guard is correct and stays exactly as
