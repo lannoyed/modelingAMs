@@ -5,7 +5,7 @@ description: Use when defining a modeling strategy, implementing a Verilog-AMS (
   targeting Siemens Questa ADMS / Symphony. Triggers on Verilog-AMS, AMS model,
   electrical discipline, `<+` contributions, connectrules, transition/slew/laplace,
   disciplines.vams, or any request to model an analog or mixed-signal block.
-version: 2.1
+version: 2.2
 ---
 
 # Verilog-AMS Modeling (Siemens Symphony)
@@ -27,8 +27,9 @@ No testbenches, no driver modules, no analysis setups, no verification. See CLAU
 ## LRM ground truth — quote-or-grep rule
 The normative LRM text lives as verbatim greppable files in `docs/lrm/`
 (`INDEX.md` maps topics -> file + PDF page; the formal-syntax BNF annex is at
-`references/grammar_bnf.txt`). *Until `docs/lrm/` is populated (see its
-README), treat LRM recall as unverified and say so.*
+`references/grammar_bnf.txt`). Populated 2026-07-28 from Accellera Std
+**VAMS-2023** (`VAMS-LRM-2023.pdf` at the repo root, 442 pp.) — the text is
+there, so there is no excuse for an unverified LRM claim.
 
 - **Never assert an LRM rule from memory.** Either grep `docs/lrm/` this
   session, or cite a rule in this skill that carries a verbatim LRM quote.

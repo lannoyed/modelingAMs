@@ -1,0 +1,973 @@
+                                             Accellera Std VAMS-2023
+               Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+Annex G
+(informative)
+Change history
+
+This annex lists the changes made to the document for each revision.
+
+
+G.1 Changes from previous LRM versions
+
+This subclause highlights some of the key differences between versions of the Verilog-AMS HDL reference
+manual. The syntax and semantics of this document supersede any syntax, semantics, or interpretations of
+previous revisions.
+
+
+                              Table G.1—Changes from v1.0 to v2.0 syntax
+
+             Feature               OVI Verilog-A v1.0            OVI Verilog-AMS v2.0                  Change type
+
+ Analog time                   $realtime                       $abstime                          new
+
+ Ceiling operator              N/A                             ceil(expr)                        new
+
+ Floor operator                N/A                             floor(expr)                       new
+
+ Circular integrator           N/A                             idtmod(expr)                      new
+
+ Expression looping            N/A                             genvar                            new
+
+ Distribution functions        $dist_functions()               $rdist_functions()                new
+                               Integer based functions         Real value equivalents to
+                                                               $dist_functions()
+
+ Empty discipline              predefined as type wire         type not defined                  default definition
+
+ Implicit nodes                ‘default_nodetype disci-        default type: empty disci-        default definition
+                               pline_identifier                pline, no domain type
+                               default: wire
+
+ initial_step                  default = TRAN                  default = ALL                     default definition
+
+ final_step                    default = TRAN                  default = ALL                     default definition
+
+ Analog ground                 no definition                   now a declaration state-          definition
+                                                               ment
+
+ $realtime                     $realtime :timescale =1         $realtime :timescale=             definition
+                               sec                             ’timescale def=1n,
+                                                               see $abstime
+
+ Array setting                 aa[0:1] = {2.1 = (1), 4.5 =     aa[0:1] = {2.1,4.5}               syntax
+                               (2)
+
+ Discontinuity function        discontinuity(x)                $discontinuity(x)                 syntax
+
+ Limiting exponential func-    $limexp(expression)             limexp(expression)                syntax
+ tion
+
+ Port branch access            I(a,a)                          I(<a>)                            syntax
+
+
+
+
+                                                        413
+                           Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                           Accellera Std VAMS-2023
+             Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+                     Table G.1—Changes from v1.0 to v2.0 syntax (continued)
+
+         Feature                    OVI Verilog-A v1.0            OVI Verilog-AMS v2.0                    Change type
+
+Timestep control (maxi-         bound_step(const_ex-            $bound_step(expr)                 syntax
+mum stepsize)                   pression)
+
+Continuous waveform             delay()                         absdelay()                        syntax
+delay
+
+User-defined analog func-       function                        analog function                   syntax
+tions
+
+Discipline domain               N/A, assumed continuous         now continuous(default)           Extension
+                                                                and discrete
+
+k scalar (103)                  N/A, only “K” supported         now supported                     Extension
+
+Module keyword                  module                          module or macro-                  Extension
+                                                                module
+Modulus operator                integers only                   now supports integer              Extension
+                                                                and reals
+
+Time tolerance on timer         N/A                             supports additional time          Extension
+functions                                                       tolerance argument for
+                                                                timer()
+Time tolerance on transi-       N/A                             supports additional time          Extension
+tion filter                                                     tolerance argument for
+                                                                transition()
+‘default_nodetype               ‘default_node-                  ‘default_disci-                   Obsolete
+                                type                            pline
+Forever statement               forever                         N/A                               Obsolete
+
+Generate statement              generate                        N/A                               Obsolete
+
+Null statement                  ;                               Limited to case, condi-           Obsolete
+                                                                tional, and event state-
+                                                                ments (see syntax)
+
+
+
+
+                                    Table G.2—Changes from v2.0 to v2.1
+
+Item                                        Description/Issue                                               Clause
+
+1         Clarification on when range checking for parameters is done. Range check will           3.4.2
+          be done only on the final value of the parameter for that instance.
+
+2         Not to use “max” and use “maxval” instead since max is a keyword                        3.6.1.1, 3.6.2.6
+
+3         Support of user-defined attributes to disciplines similar to natures has been           3.6.2, 3.6.1.3
+          added. This would be a useful way to pass information to other tools reading
+          the Verilog-AMS netlist
+
+4         LRM specifies TRI and WIRE as aliases. The existing AMS LRM forces nets                 3.6.2.4, 3.7
+          with wiretypes other than wire or tri to become digital, but in many cases these
+          are really interconnect also. If they are tied to behavioral code they will
+          become digital but if they are interconnected, we should not force them until
+          after discipline resolution. This is needed if you have configs where the blocks
+          connected to the net can change between analog and digital. If we force these
+          nets to be digital we force unneeded CMs when blocks are switched to analog.
+
+
+
+
+                                                         414
+                            Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                       Accellera Std VAMS-2023
+         Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+                       Table G.2—Changes from v2.0 to v2.1 (continued)
+
+Item                                   Description/Issue                                               Clause
+
+5      Setting an initial value on net as part of the net declaration.                       3.6.3, Syntax 3-6,
+                                                                                             3.6.3.2
+
+6      Initial value of wreal to be set to 0.0 if the value has not been determined at       3.7
+       t = 0.
+
+7      Clarification on the usage of `default_discipline and default disci-                  3.8, 3.9, 3.10, 10.2, 10.3
+       pline for analog and digital primitives. Analog primitives will have default dis-
+       cipline as electrical, whereas digital primitives shall use the
+       `default_discipline declaration.
+       `default_discipline explanation moved to the section along with
+       other compiler directives and clarification of impact on ‘reset_all on
+       this. The usage of word ‘scope’ is clarified to be used as the scope of the appli-
+       cation of the compiler directive, and not as a scope argument.
+
+8      Reference to derived disciplines to be removed as current BNF does not sup-           3.11
+       port the syntax
+9      Reworked discipline and nature compatibility rules for better clarity.                3.11
+
+10     Removed the reference to neutral discipline since wire can be used in the same        3.11
+       context.
+
+11     absdelay instead of delay                                                             4.5.14
+
+12     Array declaration wrongly specified before the variable identifier. For vari-         3.2
+       ables, array specification is written after the name of the variable.
+
+13     @(final_step) without arguments should not have parenthesis                           5.10.2, Table 5-1
+
+15     @(final_step) for DCOP should be 1                                                    5.10.2, Table 5-1
+
+16     Examples to be fixed to use assign for wreal and use wreal in instantia-              6.5.3, 3.7
+       tion, and also add a top level block for example in 7.3.3, and the testbench use
+       wreal.
+17     Clarification on the port bound semantics in explaining the hierarchical struc-       7.2.3
+       ture for a port with respect to vpiLoConn and vpiHiConn and clarification on
+       driver and receiver segregation
+
+18     Figure should have NetC.c_out instead of NetC.b_out                                   7.2.3
+
+19     Mixed-signal module examples to use case syntax with X & Z instead of “==”            7.2.3
+       for value comparison
+
+20     Clarification on accessing discrete nets and variables and X & Z bits in the          7.2.3
+       analog context.
+
+21     Adding Support for ‘NaN & X’ into Verilog-AMS. Contribution of these val-             7.2.3, 7.3.2.1
+       ues to a branch would be an error; however, analog variables should be able to
+       propagate this value. Added a section regarding NaN
+
+22     The diagram corresponding to the bidir model has been reworked, and the               7.6
+       example module shown for bidir will match the corresponding figure.
+
+23     Rework on connect-resolveto syntax section to clarify the rules                       7.7.2.1
+
+24     Use merged instead of merge                                                           7.8.1
+
+25     Support for digital primitive instantiation in an analog block. Port names are        7.8.5.1
+       created for the ports of the digital primitives, and these digital port names can-
+       not be used in child instantiations.
+
+
+
+
+                                                    415
+                       Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                       Accellera Std VAMS-2023
+         Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+                      Table G.2—Changes from v2.0 to v2.1 (continued)
+
+Item                                 Description/Issue                                                 Clause
+
+26     Net resolution function has been removed and replaced with ‘Receiver Net              7.10.5 (subclause
+       Resolution’. Reintroduced the assign statement syntax.                                deleted in v2.3)
+
+27     Corrections to the connect module example using the driver access function.           7.10.6 (subclause
+       The errors in the example have been corrected to make it syntactically and            deleted in v2.3)
+       semantically correct
+
+28     The constraints for supplementary drivers and delays ar clearly stated.               7.11 (subclause deleted
+                                                                                             in v2.3)
+
+29     Driver Type function: There should be a driver access function for finding type       7.11.4 (subclause
+       of driver.                                                                            deleted in v2.3),
+       driver_type_function ::= $driver_type(signal_name, signal_index)                      Annex D
+
+30     Clarification on the MS synchronization algorithm: Includes a more detailed           Clause 8
+       explanation on the analog-digital synchronization mechanism.
+
+31     Truncation versus Rounding mechanism for converting from analog to digital            8.4.3.3
+       times.
+
+32     Spelling mistake on “boltzmann” and “planck” in constants file                        Annex D
+
+33     Units for charge, angle and other definitions in disciplines.vams have been           Annex D
+       changed to adhere to SI standards.
+
+34     Values specified in constants file for charge, light, Boltzmann constant, and so      Annex D
+       forth have been changed to adhere to the standard definitions.
+
+
+
+
+                              Table G.3—Changes from v2.1 to v2.2
+
+Item                                 Description/Issue                                                 Clause
+
+1      Attributes were added following syntax in 1364-2001.                                  2.9
+
+2      Output variables were defined.                                                        3.2.1
+
+3      Parameters were extended to include units and descriptions, localparam,               3.4, 3.4.3, 3.4.5, 3.4.6,
+       aliasparam, and string parameters.                                                    3.4.7, Syntax 6-1
+
+4      Net descriptions allowed by attributes.                                               3.6.3.1
+
+5      Additional bitwise operators were added.                                              Table 4-2, 4.2.9
+
+6      Modifications to the domains of functions.                                            Table 4-9, Table 4-10
+
+7      Changes to the descriptions of access function examples.                              Table 4-11
+
+8      Added symbolic derivative operators ddx()                                             4.5.6
+
+9      Added references to limiting algorithms, cross-reference to $limit()                  4.5.13
+
+10     Added entries for above(), ddx(), and $limit()                                        4.5.14
+
+11     Clarified dc sweep behavior for analysis(), initial_step, and                         4.2.1, 4.5.2, Table 5-1
+       final_step;added section describing dc analysis.
+12     Allow multiple return values for analog functions.                                    4.7
+
+14     Add above event                                                                       5.10.3, 5.10.3.2
+
+
+
+
+                                                    416
+                       Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                         Accellera Std VAMS-2023
+           Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+                         Table G.3—Changes from v2.1 to v2.2 (continued)
+
+Item                                    Description/Issue                                                Clause
+
+15       Module descriptions allowed by attributes.                                            6.2, Syntax 6-1
+
+16       Allow attributes for module item declarations                                         Syntax 6-1
+
+17       Add $param_given() and $port_connected()                                              6.3.5, 6.5.6, 9.19
+
+18       Added hierarchical system parameters $mfactor, $xposition,                            6.3.6, Syntax 6-2,
+         $yposition, $angle, $hflip, $vflip                                                    Syntax 6-3, 9.18,
+                                                                                               Annex E.4.1
+
+19       Add paramsets                                                                         6.4
+
+20       Add $simparam()                                                                       9.15
+
+21       Add support for Monte-Carlo analysis to $random and $rdist_ func-                     9.13
+         tions; clarify descriptions of arguments.
+
+22       Add $debug()                                                                          9.4
+
+23       Add format specifiers %r and $R                                                       Table 9-23
+
+24       Add support for limiting (damped Newton-Raphson) with $limit() and                    9.17, Annex E.3.4
+         $discontinuity(-1)
+25       Add interpolation function $table_model()                                             9.20
+
+26       Add __VAMS_COMPACT_MODELING__                                                         10.5
+
+27       New keywords: above, aliasparam, ddx, endparamset,                                    Annex B
+         localparam, paramset, string
+28       Corrected the value of ‘M_TWO_PI, defined Planck’s constant as‘P_H (not               D.3
+         ‘P_K, which is Boltzmann’s constant), removed parenthetical value after
+         ‘P_U0
+
+
+
+
+                                 Table G.4—Changes from v2.2 to v2.3
+
+Item                                    Description/Issue                                                Clause
+
+     1   Add string data type and applicable operations                                        3.3
+
+     2   Add apostrophe before opening { in list of values (to distinguish a list of values    3.4.2
+         from the concatenation operator)
+
+     3   Add Verilog function style versions of standard mathematical functions                Table 4-14
+         $ln(), $log10(), $exp(), $sqrt(), $pow(), $floor() and
+         $ceil()
+     4   Add Verilog function style versions of trigonometric and hyperbolic functions         Table 4-15
+         $sin(), $cos(), $tan(), $asin(), $acos(), $atan(),
+         $atan2(), $hypot(), $sinh(), $cosh(), $tanh(),
+         $asinh(), $acosh() and $atanh()
+     5   Specify atan2(0, 0) as equal to 0                                                     Table 4-15
+
+     6   Disallow V(n1, n1) as legal access function usage                                     Table 4-16
+
+     7   Add conversion from real to integer                                                   4.2.1.1
+
+
+
+
+                                                      417
+                         Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                       Accellera Std VAMS-2023
+         Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+                      Table G.4—Changes from v2.2 to v2.3 (continued)
+
+Item                                 Description/Issue                                                 Clause
+
+ 8     More strict definition of time-integral operator                                      4.5.4
+
+ 9     The noise_table() function accepts a file name as argument to read table              4.6.4.3
+       data from file.
+
+ 10    Define use of locally defined parameters and module-level parameters inside           4.7
+       user-defined analog functions
+
+ 11    Define semantics of inout arguments for user-defined analog functions                 4.7.2.4
+
+ 12    Allow a user-defined analog function to be called from within another user-           4.7.3
+       defined analog function
+
+ 13    Support for the analog initial block                                                  5.2.1
+
+ 14    Detailed restrictions on conditional statements                                       5.8
+
+ 15    Detailed restrictions on looping statements                                           5.9
+
+ 16    The cross, above and timer monitored event functions have been                        5.10.3, Syntax 5-13
+       extended with an enable argument
+
+ 17    Support for null arguments in the cross, above and timer monitored event              5.10.3, Syntax 5-13
+       functions
+
+ 18    Support for multiple analog blocks within a single module                             6.2
+
+ 19    Added extra rule on connected ports for paramset selection                            6.3.3
+
+ 20    Support for loop generate constructs and conditional generate constructs              6.6.2
+
+ 21    Restricted use of out-of-module references (OOMRs)                                    6.7.1
+
+ 22    Extended scope definitions to generate blocks                                         6.8
+
+ 23    Added elaboration rules for analog and mixed-signal hierarchies                       6.9
+
+ 24    Support for discipline incompatibility declaration                                    7.7.2
+
+ 25    Description of mixed-signal DC analysis process                                       8.4.2
+
+ 26    Extended definition of $fopen()                                                       9.5.1
+
+ 27    Support for $fdebug() system task                                                     9.2, 9.5.2
+
+ 28    Support for the $swrite() and $sformat() system tasks                                 9.5.3
+
+ 29    Support for $fatal, $error, $warning, and $info system tasks                          9.7.3
+
+ 30    Renamed the former $random system task to $arandom                                    9.13.1
+
+ 31    Added the $simprobe() system task                                                     9.16
+
+ 32    Extended $table_model() system function to support isoline data,                      9.20
+       tables with multiple dependent values, and higher-order data interpolation.
+
+ 33    Support for `begin_keywords and `end_keywords compiler direc-                         10.6
+       tives; added "VAMS-2.3" version specifier for keywords compiler directive
+
+ 34    Support for port declarations in module header                                        A.1.2, Syntax 6-1
+
+ 35    Optional semicolon following the nature identifier in a nature declaration            A.1.6, Syntax 3-4
+
+
+
+
+                                                    418
+                       Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                         Accellera Std VAMS-2023
+           Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+                        Table G.4—Changes from v2.2 to v2.3 (continued)
+
+ Item                                  Description/Issue                                                  Clause
+
+  36     Optional semicolon following the discipline identifier in a discipline declara-       A.1.7, Syntax 3-5
+         tion
+
+  37     Annex C of LRM v2.2 has been split and the section describing the changes
+         from previous LRM versions has been documented in this Annex
+
+  38     Introduced guard clauses to the driver_access.vams standard definitions               D.3
+
+  39     Corrected syntax of port_discipline attribute                                         E.3.2.1
+
+  40     Added name scoping of analog primitives                                               E.3.3
+
+  41     Annex G of version 2.2, Open Issues, removed; this information is now in the
+         Verilog Mantis data base
+
+  42     The keywords in Annex B.2 and Annex B.3 have been merged into the single
+         table in Annex B.1
+
+
+
+
+                               Table G.5—Changes from v2.3 to v2.3.1
+
+Mantis
+                                        Description/Issue                                                 Clause
+ Item
+
+2266     The signal flow discipline for current now uses the flow nature and not poten-        D.1
+         tial
+
+2391     Clarified semantics for when a branch is treated as a flow source of value zero       5.4.4, 5.6.1.3
+         (0)
+
+2453     Corrected summation formula for the analog filter function laplace_nd()               4.5.11.4
+
+2458     Added $simparam$str to syntax box                                                     Syntax 9-10
+
+2498     Added in keywords: wire, wor, wreal, xnor, xor, zi_nd, zi_np,                         Annex B
+         zi_zd, and zi_zp which were accidentally deleted in LRM v2.3
+
+2535     Corrected definition for multiline strings                                            A.8.8
+
+2536     Corrected examples that were using invalid real numbers                               3.6.2.1
+
+2538     Removed redundant string_parameter_declaration and local_string_parame-               A.1.9
+         ter_declaration syntax items
+
+2391     Clarified definition of a switch branch                                               5.6.1, 5.8.1
+
+2581     Clarified restrictions on unnamed branches                                            3.12
+
+2589     Removed multiple definitions of net_assignment                                        A.2.1.3, A.2.3, A.2.4,
+                                                                                               A.8.4
+
+2497     Added in definition of nature_access_identifier syntax item                           A.9.3
+
+2497     Added in definition of text_macro syntax item                                         Syntax 10-3
+
+2497     Syntax item analog_variable_lvalue was missing in certain places                      Syntax 5-14, Syntax 7-3
+
+2497     Mathematical function, pow(), was missing from analog_built_in_func-                  A.8.2
+         tion_name syntax item definition
+
+
+
+
+                                                      419
+                         Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                         Accellera Std VAMS-2023
+           Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+                      Table G.5—Changes from v2.3 to v2.3.1 (continued)
+
+Mantis
+                                       Description/Issue                                                 Clause
+ Item
+
+2497     A new syntax item, analog_or_constant_expression, has been created to allow          5.8.1, A.8.3
+         the use of the analog analysis() function as part of the constant condi-
+         tional expression of an if-else statement
+
+2537     Corrected example where the parameter_type was specified before the                  5.10.3.1
+         parameter keyword
+
+2537     Missing trailing ";" in analog_function_item_declaration for the input_decla-        A.2.6
+         ration, output_declaration, and inout_declaration
+
+2538     Missing trailing ";" in the analog_block_item_declaration for parameter_dec-         A.2.8
+         laration
+
+2537     Added in a new syntax item definition, paramset_constant_expression, which           6.4, A.1.9
+         is used as the RHS expresson in the paramset_statement
+
+
+
+
+                              Table G.6—Changes from v2.3.1 to v2.4
+
+Mantis
+                                       Description/Issue                                                 Clause
+ Item
+
+831      Clarified ambiguity in named vector branch indexing                                  3.12
+
+874      Corrected example to use spice vsine primitive                                       3.6.2.1
+
+875      Added support for string parameters to $fopen()                                      9.5.1
+
+876      Clarified ambiguity regarding vector port range specification                        6.5.2.2
+
+1638     Modified standard definition file for physical constants to allow for backward       D.2
+         compatibility
+
+1854     Added support for parameter aliases to the hierarchical system parameters            3.4.7, 9.18
+
+2266     Added additional clarification for signal flownodes                                  1.3.4
+
+2331     Changed rule from hierarchical_system_parameter_functions to hierarchi-              9.18
+         cal_parameter_system_functions
+
+2792     Corrected table to indicate that $monitor is supported in the analog context         Table 9-1
+
+2806     Corrected rule for last_crossing to allow the direction argument to be               4.5.10
+         optional
+
+2836     Added support for .module_output_variable_identifier to the paramset defi-           6.4, A.1.9, A.9.3
+         nition
+
+2843     Modified $monitor description to specify that input arguments $abstime               9.4.1
+         and $realtime don’t cause it to fire
+
+2860     Re-formatted connect_resolution rule to remove ambiguity                             7.7.2, A.1.8
+
+2921     Clarified $random and $arandom support for when the seed argument is a reg           9.13.1
+         or time variable
+
+2922     Clarified the formal argument requirements for analog user-defined functions         4.7.1
+
+
+
+
+                                                     420
+                        Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                         Accellera Std VAMS-2023
+           Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+                       Table G.6—Changes from v2.3.1 to v2.4 (continued)
+
+Mantis
+                                        Description/Issue                                                 Clause
+ Item
+
+3343     Corrected table cross reference                                                       9.5.1
+
+3371     Corrected example with incorrect range specification                                  4.5.8
+
+3435     Allow $sscanf to also accept string parameters and literals                           9.5.4.2
+
+3461     Corrected error with incorrect capitalization of the reference to the ttl disci-      3.6.1.1, 3.6.2.6
+         pline
+
+3462     Modified description of when short-circuit evaluation occurs                          4.2.3
+
+3464     Corrected example for $simprobe where the declared nets where separated               9.16
+         by '.' characters and not ','
+
+3465     Corrected default value for parameter slewrate                                        8.4.3.3
+
+3466     Corrected range definition for parameter integer dir                                  5.10.3.1
+
+3527     Removed ambiguities for usage of $table_model                                         9.20
+
+3570     Corrected net_decl_assignment syntax rule                                             3.6.3, 6.5.2.1, A.2.4
+
+4064     Removed redundant paragraph                                                           6.7
+
+4170     Corrected examples                                                                    6.6.1
+
+4193     Clarified behavior for multiple $bound_step tasks                                     9.17.2
+
+4259     Corrected syntax for the random seed argument to allow negative numbers               9.13.1, 9.13.2
+
+4308     Added examples showing how to support multiple power regions in a mixed               7.8.6
+         signal simulation
+
+4320     Added explicit default for the type_string argument to the distribution func-         9.13.1, 9.13.2
+         tions
+
+4339     Removed several restrictions on the use of out-of-module references                   3.12, 5.5.1, 5.5.4,
+                                                                                               5.6.8.1, 6.7.1, A.2.1.3,
+                                                                                               A.8.9
+
+4348     Specified the minimum data requirements for $table_model                              9.20
+
+4349     Added support for $noise_table_log                                                    4.5.1, 4.6.4, 4.6.4.4,
+                                                                                               A.8.2
+
+4350     Specified the behavior of the severity system functions when called from an           9.7.1, 9.7.2, 9.7.3
+         analog initial block
+
+4355     Corrected missing variable declaration in example                                     7.3.4
+
+4356     Corrected missing ground declaration in example                                       3.6.2.1, 6.2.2
+
+4441     Added examples for multidimensional arrays                                            3.2, 3.3, 3.4, 3.4.8,
+                                                                                               4.2.14, 4.5.1, 5.7, A.6.2,
+                                                                                               A.8.1, A.8.5
+
+4473     Corrected error in timer description with the start_time argument                     5.10.3.3
+
+4484     Specified behavior of final_step in conjunction with $finish                          5.10.2, 9.7.1
+
+4543     Added support for the anaog node alias system functions                               7.8.6, Table 9-17, 9.20
+         $analog_node_alias() and $analog_port_alias()
+
+
+
+
+                                                      421
+                         Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                         Accellera Std VAMS-2023
+           Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+                      Table G.6—Changes from v2.3.1 to v2.4 (continued)
+
+Mantis
+                                        Description/Issue                                                Clause
+ Item
+
+4582     Added additional standard attributes: op and multiplicity                            2.9, 2.9.2
+
+4689     Added copyright notice for the standard header files to allow distribution           Annex D
+
+4713     Clarified probe branch semantics                                                     1.3.1, 5.4.2.1
+
+4754     Added support for the branch access functions: potential() and flow()                4.4, 5.5.1, 5.6.1, A.8.2
+
+4792     Corrected problems with discipline propagation algorithm                             F.2
+
+4795     Added in a chart outlining the analog simulation initialization flow                 8.2
+
+4803     Added in support for the absdelta event function                                     5.10, 5.10.3.4, 8.4.6,
+                                                                                              8.4.7, A.6.5
+
+4815     Deprecated support for empty disciplines                                             3.6.2, 3.6.3, 3.6.5, 3.8,
+                                                                                              3.10, 3.11.1, 7.4, 7.4.4,
+                                                                                              7.4.5, 10.2
+
+4826     Added in support for the hierarchical identifier prefix $root                        6.2.1, 6.7, A.9.3
+
+4833     Corrected description for cross() which was missing the enable argument              5.10.3.1
+
+4834     Ensure that document consistently refers to “dc sweep” in all lower case             5.2.1, 6.6.2.1
+
+4849     Modified document contributor’s table to acknowledge people who have con-
+         tributed to previous versions of the standard
+
+
+
+
+                           Table G.7—Changes from v2.4 to VAMS-2023
+
+Mantis
+                                        Description/Issue                                                Clause
+ Item
+
+830      Support jump_statements return, break, and continue                                  5.11, A.6.5
+
+2594     Resolved redundancy for list_of_port_declarations                                    A.1.3
+
+4848     Updated description for Laplace and Zi transform filters to support vector           4.5.11, 4.5.12
+         parameters
+
+4926     Fixed incorrect grammar production for analog_function_case_item                     A.6.7
+
+4935     Incorrect font for ternary operator                                                  A.1.9, A.8.3
+
+5027     Removed unused keyword net_resolution                                                B.1, C.16
+
+5036     Fixed incorrect reference to net with node                                           6.7
+
+7754     Clarified description of the behavior for the system function $limit()               9.17.3
+
+7780     Added support for math functions expm1() and ln1p()                                  4-14, 9-11, A.8.2, B.1
+
+7791     Clarified description of the behavior for the analog operator limexp()               4.5.13
+
+7792     Clarified description of last_crossing() operator                                    4.5.10
+
+7793     Support $receiver_count() function,                                                  9.22.2
+
+
+
+
+                                                     422
+                        Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                         Accellera Std VAMS-2023
+           Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+                  Table G.7—Changes from v2.4 to VAMS-2023 (continued)
+
+Mantis
+                                       Description/Issue                                                Clause
+ Item
+
+7794     Clarified description on how analog initial blocks impact identifica-                7.2.2
+         tion of a variable domains
+
+7795     Support the alternative Verilog style for $min(), $max(), and $abs()                 4.3.1, 9-11
+
+7808     Allow string return type for analog user defined functions                           4.7.1
+         Support return statement for analog user defined functions                           4.7.2.2
+
+7809     Explicitly describe how analog named events can be triggered and detected in         5.10.4
+         the analog context
+
+7810     Allow tolerance arguments to transition(), timer(), cross(),                         4-20, 5.10.3.1, 5.10.3.2,
+         above() and absdelta() to be dynamic expressions                                     5.10.3.3, 5.10.3.4, A.6.5
+
+7811     Rework for description of the transition() filter to clearly define behav-           4.5.8
+         ior when interrupted
+
+7812     Clarify how linear interpolation is used for the absdelay() filter                   4.5.7
+
+7817     Fixed typography error in syntax for idtmod()                                        4-19
+
+7886     Fixed example for sized literal decimal number                                       2.6.1
+
+7888     Fixed example to use case equality operator (===) instead of logical equality        7.3.2
+         operator (==)
+
+7891     string was being used as both a keyword and a non-terminal. Renamed the              A.8.8
+         non-terminal to string_literal
+
+7893
+7897     Aligned wording for when short-circuit evaluation is applied with that               4.2.3
+         described in IEEE Std 1364 Verilog
+
+7898     Added example of arithmetic operator ** to table                                     4.2.4
+
+7900     Corrected description for domain of pow() to not use undefined reference             4-14
+         int(y), but instead explicitly state for all integer y
+
+7901     Moved definition for analog_filter_function_arg non-terminal from A.8.1 to           A.8.2
+         A.8.2
+
+7903     In example, discrete discipline should be \logic                                     10.6
+
+7909     In the non-terminal analog_filter_function_arg replaced reference to con-            A.8.1, A.8.2
+         stant_optional_arrayinit with newly defined constant_assignment_pat-
+         tern_or_null
+
+7912     Add support for __FILE__ and __LINE__ compiler directives                            10.7
+
+7920     Add support for $roi() and $itor() in the analog context                             9-8, 9.11
+
+7921     Added VAMS-2023 as a keywords specifier                                              10.6
+
+7922     Remove error for contributing to a port declared with out input direction.           5.6.1
+         This is now a warning
+
+
+
+
+                                                     423
+                        Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                           Accellera Std VAMS-2023
+             Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+G.2 Obsolete functionality
+
+The following statements are not supported in the current version of Verilog-AMS HDL; they are only noted
+for backward compatibility.
+
+
+G.2.1 Forever
+
+This statement is no longer supported.
+
+
+G.2.2 NULL
+
+This statement is no longer supported. Certain functions such as case, conditionals and the event statement
+do allow null statements as defined by the syntax.
+
+
+G.2.3 Generate
+
+The generate statement is a looping construct which is unrolled at elaboration time. It is the only looping
+statement that can contain analog operators. The syntax of generate statement is shown in Figure G-1.
+
+    generate_statement ::=
+        generate index_identifier ( start_expr , end_expr [ , incr_expr ] )
+            statement
+    start_expr ::=
+         constant_expression
+    end_expr ::=
+        constant_expression
+    incr_expr ::=
+        constant_expression
+
+
+                             Figure G-1—Syntax for generate statement
+
+The index shall not be assigned or modified in any way inside the loop. In addition, it is local to the loop and
+is expanded when the loop is unrolled. Even if there is a local variable with the same name as the index and
+the variable is modified as a side effect of a function called from within the loop, the loop index is unaf-
+fected.
+
+The start and end bounds and the increment are constant expressions. They are only evaluated at elaboration
+time. If the expressions used for the increment and bounds change during the simulation, it does not affect
+the behavior of the generate statement.
+
+If the lower bound is less than the upper bound and the increment is negative, or if the lower bound is greater
+than the upper bound and the increment is positive, then the generate statement does not execute.
+
+If the lower bound equals the upper bound, the increment is ignored and the statement execute once. If the
+increment is not given, it is taken to be +1 if the lower bound is less than the upper bound, and -1 if the
+lower bound is greater than the upper bound.
+
+The statement, which can be a sequential block, is replicated with all occurrences of index in the statement
+replaced by a constant. In the first instance of the statement, the index is replaced with the lower bound. In
+
+
+
+
+                                                      424
+                         Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                           Accellera Std VAMS-2023
+             Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+the second, it is replaced by the lower bound plus the increment. In the third, it is replaced by the lower
+bound plus two times (2x) the increment. This pattern is repeated until the lower bound plus a multiple of the
+increment is greater than the upper bound.
+
+Example: This module implements a continuously running (unclocked) analog-to-digital converter.
+
+     module adc(in,out) ;
+        parameter bits=8, fullscale=1.0, dly=0.0, ttime=10n;
+        input in;
+        output [0:bits-1] out;
+        electrical in;
+        electrical [0:bits-1] out;
+        real sample, thresh;
+        analog begin
+           thresh = fullscale/2.0;
+           generate i (bits-1,0) begin
+              V(out[i]) <+ transition(sample > thresh, dly, ttime);
+              if (sample > thresh) sample = sample - thresh;
+              sample = 2.0*sample;
+           end
+        end
+     endmodule
+
+
+G.2.4 `default_function_type_analog
+
+The `default_function_type_analog directive is no longer supported. this compiler directive
+allowed user-defined functions to be treated as analog functions in Verilog-A if they did not have the key
+word analog as part of the definition.
+
+
+
+
+                                                      425
+                         Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                             Accellera Std VAMS-2023
+               Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+Annex H
+(informative)
+Glossary
+
+
+A
+
+AMS
+         See also, Verilog-AMS.
+
+
+B
+
+behavioral description
+         A mathematical mapping of inputs to outputs for a module, including intermediate variables and
+         control flow.
+
+behavioral model
+         A version of a module with a unique set of parameters designed to model a specific component.
+
+block
+         A level within the behavioral description of a module, delimited by begin and end.
+
+branch
+         A relationship between two nodes and their attached quantities within the behavioral description of a
+         module. Each branch has two quantities, a value and a flow, with a reference direction for each.
+
+
+C
+
+compact model
+         A behavioral model or description of a semiconductor device.
+
+component
+         A fundamental unit within a system which encapsulates behavior and/or structure. Modules and
+         models can represent a single component or a subcircuit with many components.
+
+constitutive relationships
+         The essential relationships (expressions and statements) between the outputs of a module and its
+         inputs and parameters, which define the nature of the module. These relationships constitute a
+         behavioral description.
+
+control flow
+         The conditional and iterative statements controlling the behavior of a module. These statements
+         evaluate arbitrary variables (counters, flags, and tokens) to control the operation of different sections
+         of a behavioral description.
+
+
+
+
+                                                        426
+                           Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+

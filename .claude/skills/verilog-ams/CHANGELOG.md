@@ -3,6 +3,23 @@
 Each accepted SKILL-UPDATE lands here, newest first.
 Format: `## YYYY-MM-DD — [ADD/REVISE] target — summary`
 
+## 2026-07-28 — REVISE SKILL.md, docs/lrm/ — LRM ground truth populated (VAMS-2023)
+The pending piece of the 2026-07-20 entry below is done. The maintainer committed
+`VAMS-LRM-2023.pdf` (Accellera Std VAMS-2023, Feb 14 2024, 442 pp.) at the repo
+root, so no download is needed; `scripts/lrm_convert.py` ran against it and
+`docs/lrm/` now holds 22 verbatim per-clause text files (~1.3 MB) plus a
+bookmark-generated `INDEX.md`, and `references/grammar_bnf.txt` holds Annex A
+(formal syntax) verbatim. Converter changes: default PDF path is the repo root
+(docs/ kept as fallback), and `INDEX.md` no longer lists the next clause's
+subsections under the previous file — the one-page text overlap between clause
+files stays (a clause can end on the next clause's heading page), but the page
+map is now clean. SKILL.md's "treat LRM recall as unverified until populated"
+caveat is removed: grep is now always available, so quote-or-grep is
+unconditional. Reminder carried into `docs/lrm/README.md`: cite as
+"LRM-2023 §x.y" — numbering moved from the 2.4 (2014) revision the older repo
+docs reference — and INDEX.md page numbers are PDF pages, 13 ahead of the LRM's
+printed page numbers. SKILL.md v2.2.
+
 ## 2026-07-20 — REVISE SKILL.md — LRM ground truth: quote-or-grep + structural lint
 Anti-hallucination infrastructure. `scripts/lrm_convert.py` converts the LRM PDF
 verbatim (no LLM) into greppable per-clause text under `docs/lrm/` + generated

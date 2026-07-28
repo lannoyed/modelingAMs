@@ -28,7 +28,9 @@ from pathlib import Path
 from pypdf import PdfReader
 
 REPO = Path(__file__).resolve().parent.parent
-DEFAULT_PDF = REPO / "docs" / "VAMS-LRM-2023.pdf"
+# The LRM PDF is committed at the repo root; docs/ is kept as a fallback for
+# anyone who dropped their own copy there.
+DEFAULT_PDFS = (REPO / "VAMS-LRM-2023.pdf", REPO / "docs" / "VAMS-LRM-2023.pdf")
 OUT_DIR = REPO / "docs" / "lrm"
 GRAMMAR_OUT = REPO / ".claude" / "skills" / "verilog-ams" / "references" / "grammar_bnf.txt"
 
@@ -72,10 +74,14 @@ def pdftotext(pdf: Path, first: int, last: int, dest: Path) -> None:
 
 
 def main() -> int:
-    pdf = Path(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_PDF
+    if len(sys.argv) > 1:
+        pdf = Path(sys.argv[1])
+    else:
+        pdf = next((p for p in DEFAULT_PDFS if p.exists()), DEFAULT_PDFS[0])
     if not pdf.exists():
         print(f"error: {pdf} not found.")
-        print("Download the LRM (accellera.org, Verilog-AMS standard) to that path first.")
+        print("Place the Verilog-AMS LRM PDF at that path (it is normally committed")
+        print("at the repo root as VAMS-LRM-2023.pdf) or pass its path as an argument.")
         return 1
 
     reader = PdfReader(str(pdf))
@@ -106,15 +112,19 @@ def main() -> int:
     else:
         for i, (title, page0) in enumerate(top):
             first = page0 + 1
+            next_page0 = top[i + 1][1] if i + 1 < len(top) else n_pages
             # Include the boundary page on both sides: a clause can end on the
             # page where the next one's heading sits. Slight duplication is
             # preferable to grep-invisible tail text.
-            last = top[i + 1][1] + 1 if i + 1 < len(top) else n_pages
+            last = next_page0 + 1 if i + 1 < len(top) else n_pages
             dest = OUT_DIR / f"{i:02d}_{slugify(title)}.txt"
             pdftotext(pdf, first, last, dest)
             index_lines.append(f"\n## `{dest.name}` — {title} (PDF pp. {first}-{last})")
+            # Subsections are listed up to (not including) the next clause's
+            # start page, so the shared boundary page's headings are attributed
+            # to the clause that owns them even though its text appears in both.
             for lvl, t, p in outline:
-                if lvl == 1 and page0 <= p < last:
+                if lvl == 1 and page0 <= p < next_page0:
                     index_lines.append(f"- {t} (p. {p + 1})")
             if GRAMMAR_ANNEX_RE.search(title):
                 GRAMMAR_OUT.write_bytes(dest.read_bytes())

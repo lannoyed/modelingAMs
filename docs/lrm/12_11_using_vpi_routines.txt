@@ -1,0 +1,1929 @@
+                                           Accellera Std VAMS-2023
+             Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+11. Using VPI routines
+
+11.1 Overview
+
+Clause 11 and Clause 12 specify the Verilog Procedural Interface (VPI) for the Verilog-AMS HDL. This
+clause describes how the VPI routines are used and Clause 12 defines each of the routines in alphabetical
+order.
+
+
+11.2 The VPI interface
+
+The VPI interface provides routines which allow Verilog-AMS product users to access information con-
+tained in a Verilog-AMS design and allow facilities to interact dynamically with a software product. Appli-
+cations of the VPI interface can include delay calculators and annotators, connecting a Verilog-AMS
+simulator with other simulation and CAE systems, and customized debugging tasks.
+
+The functions of the VPI interface can be grouped into two main areas:
+  — Dynamic software product interaction using VPI callbacks
+  — Access to Verilog-AMS HDL objects and simulation specific objects
+
+11.2.1 VPI callbacks
+
+Dynamic software product interaction shall be accomplished with a registered callback mechanism. VPI
+callbacks shall allow a user to request a Verilog-AMS HDL software product, such as a logic simulator, call
+a user-defined application when a specific activity occurs. For example, the user can request the user appli-
+cation my_monitor() be called when a particular net changes value or my_cleanup() be called when the
+software product execution has completed.
+
+The VPI callback facility shall provide the user with the means to interact dynamically with a software prod-
+uct, detecting the occurrence of value changes, advancement of time, end of simulation, etc. This feature
+allows applications such as integration with other simulation systems, specialized timing checks, complex
+debugging features, etc. to be used.
+
+The reasons for providing callbacks can be separated into four categories:
+  — Simulation event (e.g., a value change on a net or a behavioral statement execution)
+  — Simulation time (e.g., the end of a time queue or after certain amount of time)
+  — Simulator action/feature (e.g., the end of compile, end of simulation, restart, or enter interactive
+       mode)
+  — User-defined system task or function execution
+
+VPI callbacks shall be registered by the user with the functions vpi_register_cb(), vpi_regis-
+ter_systf() and vpi_register_analog_systf(). These routines indicate the specific reason
+for the callback, the application to be called, and what system and user data shall be passed to the callback
+application when the callback occurs. A facility is also provided to call the callback functions when a Ver-
+ilog-AMS HDL product is first invoked. A primary use of this facility shall be for the registration of user-
+defined system tasks and functions.
+
+11.2.2 VPI access to Verilog-AMS HDL objects and simulation objects
+
+Accessible Verilog-AMS HDL objects and simulation objects and their relationships and properties are
+described using data model diagrams. These diagrams are presented in 11.6. The data diagrams indicate the
+
+
+
+
+                                                      274
+                         Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                           Accellera Std VAMS-2023
+             Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+routines and constants which are required to access and manipulate objects within an application environ-
+ment. An associated set of routines to access these objects is defined in Clause 12.
+
+The VPI interface also includes a set of utility routines for functions such as handle comparison, file han-
+dling, and redirected printing, which are described in Clause 12.
+
+VPI routines provide access to objects in an instantiated Verilog-AMS design. An instantiated design is one
+where each instance of an object is uniquely accessible. For instance, if a module m contains wire w and is
+instantiated twice as m1 and m2, then m1.w and m2.w are two distinct objects, each with its own set of related
+objects and properties.
+
+The VPI interface is designed as a simulation interface, with access to both Verilog-AMS HDL objects and
+specific simulation objects. This simulation interface is different from a hierarchical language interface,
+which would provide access to HDL information but would not provide information about simulation
+objects.
+
+11.2.3 Error handling
+
+To determine if an error occurred, the routine vpi_chk_error() shall be provided. The vpi_chk_er-
+ror() routine shall return a nonzero value if an error occurred in the previously called VPI routine. Call-
+backs can be set up for when an error occurs as well. The vpi_chk_error() routine can provide detailed
+information about the error.
+
+
+11.3 VPI object classifications
+
+VPI objects are classified with data model diagrams. These diagrams provide a graphical representation of
+those objects within a Verilog-AMS design to which the VPI routines shall provide access. The diagrams
+shall show the relationships between objects and the properties of each object. Objects with sufficient com-
+monality are placed in groups. Group relationships and properties apply to all the objects in the group.
+
+As an example, the simplified diagram in Figure 11-1 shows there is a one-to-many relationships from
+objects of type module to objects of type net and a one-to-one relationship from objects of type net to
+objects of type module. Objects of type net have properties vpiName, vpiVector, and vpiSize, with
+the C data types string, Boolean, and integer respectively.
+
+
+
+                         module                                      net
+                                                             -> name
+                                                                  str: vpiName
+                                                                  str: vpiFullName
+                                                             -> vector
+                                                                  bool: vpiVector
+                                                             -> size
+                                                                  int: vpiSize
+
+                                    Figure 11-1: Object relationships
+
+
+The VPI object data diagrams are presented in 11.6.
+
+
+
+
+                                                      275
+                         Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                           Accellera Std VAMS-2023
+             Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+11.3.1 Accessing object relationships and properties
+
+The VPI interface defines the C data type of vpiHandle. All objects are manipulated via a vpiHandle
+variable. Object handles can be accessed from a relationship with another object, or from a hierarchical
+name, as the following example demonstrates.
+
+Examples:
+
+     vpiHandle net;
+     net = vpi_handle_by_name("top.m1.w1", NULL);
+
+This example call retrieves a handle to wire top.m1.w1 and assigns it to the vpiHandle variable net. The
+NULL second argument directs the routine to search for the name from the top level of the design.
+
+The VPI interface provides generic functions for tasks, such as traversing relationships and determining
+property values. One-to-one relationships are traversed with routine vpi_handle().
+
+In the following example, the module containing net is derived from a handle to that net:
+
+     vpiHandle net, mod;
+     net = vpi_handle_by_name("top.m1.w1", NULL);
+     mod = vpi_handle(vpiModule, net);
+
+The call to vpi_handle() in the above example shall return a handle to module top.m1.
+
+Properties of objects shall be derived with routines in the vpi_get family. The routine vpi_get()
+returns integer and Boolean properties. The routine vpi_get_str() accesses string properties.
+
+To retrieve a pointer to the full hierarchical name of the object referenced by handle mod, the following call
+would be made:
+
+     char *name = vpi_get_str(vpiFullName, mod);
+
+In the above example, character pointer name shall now point to the string top.m1.
+
+One-to-many relationships are traversed with an iteration mechanism. The routine vpi_iterate() cre-
+ates an object of type vpiIterator, which is then passed to the routine vpi_scan() to traverse the desired
+objects.
+
+In the following example, each net in module top.m1 is displayed:
+
+     vpiHandle itr;
+     itr = vpi_iterate(vpiNet,mod);
+     while (net = vpi_scan(itr) )
+        vpi_printf("\t%s\n", vpi_get_str(vpiFullName, net) );
+
+As the above examples illustrate, the routine naming convention is a vpi prefix with ‘_’ word delimiters
+(with the exception of callback-related defined values, which use the cb prefix). Macro-defined types and
+properties have the vpi prefix and they use capitalization for word delimiters.
+
+The routines for traversing Verilog-AMS HDL structures and accessing objects are described in IEEE Std
+1364 Verilog, section 22.
+
+
+
+
+                                                      276
+                         Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                           Accellera Std VAMS-2023
+             Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+11.3.2 Delays and values
+
+Properties are of type integer, boolean, real or string. Delay and logic value properties, however, are more
+complex and require specialized routines and associated structures. The routines vpi_get_delays()
+and vpi_put_delays() use structure pointers, where the structure contains the pertinent information
+about delays. Similarly, simulation values are also handled with the routines vpi_get_value() and
+vpi_put_value(), along with an associated set of structures. For analog tasks and functions,
+vpi_handle_multi() and vpi_put_value() support declaration and assignment of derivatives for
+the task arguments and function return values.
+
+The routines and C structures for handling delays, derivatives, and logic values are presented in IEEE Std
+1364 Verilog, section 22.
+
+
+11.4 List of VPI routines by functional category
+
+The VPI routines can be divided into groups based on primary functionality.
+  — VPI routines for simulation-related callbacks
+  — VPI routines for system task/function callbacks
+  — VPI routines for traversing Verilog-AMS HDL hierarchy
+  — VPI routines for accessing properties of objects
+  — VPI routines for accessing objects from properties
+  — VPI routines for delay processing
+  — VPI routines for logic and strength value processing
+  — VPI routines for task parameters derivatives processing
+  — VPI routines for analysis and simulation time processing
+  — VPI routines for miscellaneous utilities
+
+Table 11-1 through Table 11-9 list the VPI routines by major category. IEEE Std 1364-2005 Verilog HDL,
+Section 22 defines each of the VPI routines, listed in alphabetical order.
+
+                     Table 11-1—VPI routines for simulation related callbacks
+
+                                   To                                                            Use
+
+ Register a simulation-related callback                                                  vpi_register_cb()
+
+ Remove a simulation-related callback                                                     vpi_remove_cb()
+
+ Get information about a simulation-related callback                                     vpi_get_cb_info()
+
+
+
+
+                   Table 11-2—VPI routines for system task/function callbacks
+
+                                   To                                                            Use
+
+ Register a system task/function callback                                               vpi_register_systf()
+
+ Get information about a system task/function callback                                  vpi_get_systf_info()
+
+
+
+
+                                                        277
+                           Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                           Accellera Std VAMS-2023
+             Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+
+
+              Table 11-3—VPI routines for analog system task/function callbacks
+
+                                   To                                                             Use
+
+Register an analog system task/function callback                                   vpi_register_analog_systf()
+
+Get information about an analog system task/function callback                      vpi_get_analog_systf_info()
+
+
+
+
+              Table 11-4—VPI routines for traversing Verilog-AMS HDL hierarchy
+
+                                   To                                                             Use
+
+Obtain a handle for an object with a one-to-one relationship                               vpi_handle()
+
+Obtain handles for objects in a one-to-many relationship                                   vpi_iterate()
+                                                                                            vpi_scan()
+
+Obtain a handles for an object in a many-to-one relationship                           vpi_handle_multi()
+
+
+
+
+                  Table 11-5—VPI routines for accessing properties of objects
+
+                                   To                                                             Use
+
+Get the value of objects with types of int or bool                                              vpi_get()
+
+Get the value of objects with types of string                                              vpi_get_str()
+
+Get the value of objects with types of real                                               vpi_get_real()
+
+
+
+
+                Table 11-6—VPI routines for accessing objects from properties
+
+                                   To                                                             Use
+
+Obtain a handle for a named object                                                   vpi_handle_by_name()
+
+Obtain a handle for an indexed object                                                vpi_handle_by_index()
+
+
+
+
+                            Table 11-7—VPI routines for delay processing
+
+                                   To                                                             Use
+
+Retrieve delays or timing limits of an object                                            vpi_get_delays()
+
+Write delays or timing limits to an object                                               vpi_put_delays()
+
+
+
+
+                                                       278
+                          Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                            Accellera Std VAMS-2023
+              Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+
+
+       Table 11-8—VPI routines for logic, real, strength and analog value processing
+
+                                      To                                                            Use
+
+ Retrieve logic value or strength value of an object                                         vpi_get_value()
+
+ Write logic value or strength value to an object                                            vpi_put_value()
+
+ Retrieve values of an analog object                                                     vpi_get_analog_value()
+
+
+
+
+             Table 11-9—VPI routines for analysis and simulation time processing
+
+                                      To                                                            Use
+
+ Find the current simulation time or the scheduled time of future events                      vpi_get_time()
+
+ Find the current simulation time value in the continuous domain.                         vpi_get_analog_time()
+
+ Find the current simulation time delta value in continuous domain.                      vpi_get_analog_delta()
+
+ Find the current simulation frequency in the small-signal domain.                        vpi_get_analog_freq()
+
+
+
+
+                           Table 11-10—VPI routines for miscellaneous utilities
+
+                                      To                                                            Use
+
+ Write to stdout and the current log file                                                      vpi_printf()
+
+ Open a file for writing                                                                     vpi_mcd_open()
+
+ Close one or more files                                                                     vpi_mcd_close()
+
+ Write to one or more files                                                                 vpi_mcd_printf()
+
+ Retrieve the name of an open file                                                           vpi_mcd_name()
+
+ Retrieve data about product invocation options                                            vpi_get_vlog_info()
+
+ See if two handles refer to the same object                                             vpi_compare_objects()
+
+ Obtain error status and error information about the previous call to a                      vpi_chk_error()
+ VPI routine
+
+ Free memory allocated by VPI routines                                                      vpi_free_object()
+
+
+11.5 Key to object model diagrams
+
+This clause contains the keys to the symbols used in the object model diagrams. Keys are provided for
+objects and classes, traversing relationships, and accessing properties.
+
+
+
+
+                                                           279
+                              Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                        Accellera Std VAMS-2023
+          Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+11.5.1 Diagram key for objects and classes
+
+                                     Object Definition:
+          obj defn
+                                     Bold letters in a solid enclosure indicate an object definition. The
+                                     properties of the object are defined in this location.
+
+                                     Object Reference:
+            object
+                                     Normal letters in a solid enclosure indicate an object reference.
+
+                                     Class Definition:
+         class defn
+                                     Bold italic letters in a dotted enclosure indicate a class definition,
+            class                    where the class groups other objects and classes. Properties of the
+          obj defn                   class are defined in this location. The class definition can contain an
+                                     object definition.
+            object
+
+                                     Class Reference:
+            class
+                                     Italic letters in a dotted enclosure indicate a class reference.
+                                     Unnamed Class:
+                obj1
+                                     A dotted enclosure with no name is an unnamed class. It is sometimes
+                obj2                 convenient to group objects although they shall not be referenced as a
+                                     group elsewhere, so a name is not indicated.
+
+11.5.2 Diagram key for accessing properties
+
+                                     Integer and Boolean properties are accessed with the routine
+             obj                     vpi_get().
+      -> vector
+          bool: vpiVector            Example: Given a vpiHandle obj_h to an object of type vpiObj, get
+      -> size                        the size of the object.
+          int: vpiSize
+                                          bool vect_flag = vpi_get(vpivector, obj_h);
+                                          int size = vpi_get_size(vpiSize, obj_h);
+
+                                     String properties are accessed with routine vpi_get_str().
+             obj
+      -> name                        Example:
+          str: vpiName
+          str: vpiFullName                 char name[nameSize];
+                                           vpi_get_str(vpiName, obj_h);
+
+
+                                     Complex properties for time and logic value are accessed with the
+           object                    indicated routines. See the descriptions of the routines for usage.
+      -> complex
+          func1()
+          func2()
+
+
+
+
+                                                      280
+                         Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                         Accellera Std VAMS-2023
+           Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+11.5.3 Diagram key for traversing relationships
+
+
+                                   A single arrow indicates a one-to-one relationship accessed
+                 ref               with the routine vpi_handle().
+
+                                   Example: Given vpiHandle variable ref_h of type ref, access
+                                   obj_h of type vpiObj:
+                 obj
+                                         obj_h = vpi_handle(vpiObj, ref_h);
+
+
+                                   A tagged one-to-one relationship is traversed similarly, using
+                 ref               vpiTag instead of vpiObj:
+
+         vpiTag                    Example:
+                 obj                     obj_h = vpi_handle(vpiTag, ref_h);
+
+                                   A top-level one-to-one relationship is traversed similarly, using
+                                   NULL instead of ref_h:
+
+
+                 obj               Example:
+
+                                         obj_h = vpi_handle(vpiObj, NULL);
+
+                                   A double arrow indicates a one-to-many relationship accessed
+                 ref               with the routine vpi_scan().
+
+                                   Example: Given vpiHandle variable ref_h of type ref, scan
+                                   objects of type vpiObj:
+                 obj
+                                         itr = vpi_iterate(vpiObj, ref_h);
+                                         while (obj_h = vpi_scan(itr) )
+                                            /* process ‘obj_h’ */
+
+                                   A tagged one-to-many relationship is traversed similarly, using
+                 ref               vpiTag instead of vpiObj:
+
+                                   Example:
+         vpiTag
+                 obj                     itr = vpi_iterate(vpiTag, ref_h);
+                                         while (obj_h = vpi_scan(itr) )
+                                            /* process ‘obj_h’ */
+
+                                   A top-level one-to-many relationship is traversed similarly,
+                                   using NULL instead of ref_h:
+
+                                   Example:
+                 obj                     itr = vpi_iterate(vpiObj, NULL);
+                                         while (obj_h = vpi_scan(itr) )
+                                            /* process ‘obj_h’ */
+
+
+
+
+                                                    281
+                       Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                          Accellera Std VAMS-2023
+            Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+11.6 Object data model diagrams
+
+Subclauses in 11.6.1 through 11.6.25 contain the data model diagrams that define the accessible objects and
+groups of objects, along with their relationships and properties.
+
+
+
+
+                                                     282
+                        Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                            Accellera Std VAMS-2023
+              Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+11.6.1 Module
+
+
+
+                                     vpiInternalScope
+             module                                      scope
+   -> cell                                                 port
+        bool: vpiCellInstance
+   -> decay time                                            net
+        int: vpiDefDecayTime
+   -> default net type
+                                                            reg
+        int: vpiDefNetType
+                                                      variables
+   -> definition location
+        int: vpiDefLineNo                            memory
+        str: vpiDefFile
+   -> definition name                              named event
+        str: vpiDefName
+   -> delay mode                                        process
+        int: vpiDefDelayMode
+   -> location
+                                                     cont assign
+        int: vpiLineNo
+        str: vpiFile
+                                                        module
+   -> name                                             primitive
+        str: vpiName
+        str: vpiFullName                              mod path
+   -> protected
+        bool: vpiProtected                                 tchk
+   -> timeprecision
+        int: vpiTimePrecision                        parameter
+   -> timeunit
+        int: vpiTimeUnit
+                                                    spec param
+   -> top module                                      def param
+        bool: vpiTopModule
+   -> unconnected drive                            param assign
+        int: vpiUnconnDrive
+                                                         io decl
+                                                      branches
+                                                         nodes
+
+
+
+NOTES
+1— Top-level modules shall be accessed using vpi_iterate() with a NULL reference object.
+2— Passing a NULL handle to vpi_get() with types vpiTimePrecision or vpiTimeUnit shall return the smallest time
+   precision of all modules in the instantiated design.
+
+
+
+
+                                                        283
+                           Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                         Accellera Std VAMS-2023
+           Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+11.6.2 Nature, discipline
+
+
+
+
+       discipline                        param assign
+
+                                      vpiFlowNature
+                                                                    nature
+
+                                        vpiPotentialNature
+                                                                    nature
+             -> name
+                 str: vpiName
+                 str: vpiFullName
+
+
+
+
+       discipline                               nature                            param assign
+
+               nature                                                                   nature
+                                    vpiChild            vpiParent
+
+
+                                        -> name
+                                               str: vpiName
+                                               str: vpiFullName
+
+
+
+
+                                                    284
+                       Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                          Accellera Std VAMS-2023
+            Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+11.6.3 Scope, task, function, IO declaration
+
+
+
+
+                                      scope                                             named event
+                                     module                                                 variables
+
+                                   taskfunc                                                       reg
+
+                                named begin                                                def param
+       stmt
+                                 named fork                                                     memory
+                               -> name                                                          scope
+                                    str: vpiName                       vpiInternalScope
+                                    str: vpiFullName
+
+
+
+
+        module
+       udp defn
+
+                                                                                                  net
+      parameter
+                                                                             vpiExpr
+                                                                                                  reg
+                                                                                                variables
+      taskfunc                                   io decl                                          expr
+                                                                       vpiLeftRange
+                                             -> direction
+          task                                    int: vpiDirection                               expr
+                                                                       vpiRightRange
+                                             -> location
+       function                                   int: vpiLineNo
+                                                  str: vpiFile
+     -> location                             -> name
+         int: vpiLineNo                           str: vpiName
+         str: vpiFile                        -> scalar
+                                                  bool: vpiScalar
+                                             -> size
+                                                  int: vpiSize
+                                             -> vector
+                                                  bool: vpiVector
+
+NOTE—A Verilog-AMS HDL function shall contain an object with the same name, size, and type as the function.
+
+
+
+
+                                                       285
+                          Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                            Accellera Std VAMS-2023
+              Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+11.6.4 Ports
+
+
+              module
+                                                                                             expr
+                                             ports                     vpiHighConn
+
+                                                                                             expr
+                                              port                     vpiLowConn
+                                    vpiParent
+
+                                        vpiBit
+                                                                                           nodes
+                                          port bit
+
+                                  -> connected by name
+                                       bool: vpiConnByName
+                                  -> delay (mipd)
+                                       vpi_get_delays()
+                                       vpi_put_delays()
+                                  -> direction
+                                       int: vpiDirection
+                                  -> explicitly named
+                                       bool: vpiExplicitName
+                                  -> index
+                                       int: vpiPortIndex
+                                  -> location
+                                       int: vpiLineNo
+                                       str: vpiFile
+                                  -> name
+                                       str: vpiName
+                                       str: vpiFullName
+                                  -> scalar
+                                       bool: vpiScalar
+                                  -> size
+                                       int: vpiSize
+                                  -> vector
+                                       bool: vpiVector
+
+NOTES
+1— vpiHighConn shall indicate the hierarchically higher (closer to the top module) port connection.
+2—vpiLowConn shall indicate the lower (further from the top module) port connection.
+3— Properties scalar and vector shall indicate if the port is 1 bit or more than 1 bit. They shall not indicate anything
+   about what is connected to the port.
+4— Properties index and name shall not apply for port bits.
+5— If a port is explicitly named, then the explicit name shall be returned. If not, and a name exists, that name shall be
+   returned. Otherwise, NULL shall be returned.
+6— vpiPortIndex can be used to determine the port order.
+
+
+
+
+                                                        286
+                           Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                            Accellera Std VAMS-2023
+              Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+11.6.5 Nodes
+
+
+                  module
+                                                                                                 expr
+                                                 nodes                      vpiLeftRange
+
+                                                                                                 expr
+                                                 node                       vpiRightRange
+      branches                           vpiParent
+
+
+           nets                              vpiBit
+
+                                              node bit                                           expr
+     discipline                                                              vpiIndex
+                                       -> implicitly declared
+                                            bool: vpiImplicitDecl
+                                       -> location
+                                            int: vpiLineNo
+                                            str: vpiFile
+                                       -> name
+                                            str: vpiName
+                                            str: vpiFullName
+                                       -> scalar
+                                            bool: vpiScalar
+                                       -> size
+                                            int: vpiSize
+                                       -> vector
+                                            bool: vpiVector
+
+
+
+
+NOTES
+1— Properties scalar and vector shall indicate if the node is 1 bit or more than 1 bit.
+
+
+
+
+                                                        287
+                           Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                           Accellera Std VAMS-2023
+             Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+11.6.6 Branches
+
+
+
+                  module
+                                                                                                   expr
+                                              branches                       vpiLeftRange
+
+                                                                                                   expr
+                                                branch                       vpiRightRange
+         nodes                            vpiParent
+                          vpiPosNode
+
+         nodes
+                          vpiNegNode
+                                                                               vpiIndex
+                                                                                                    expr
+      Discipline                              vpiBit
+
+                                               branch                                             Quantity
+                                                                               vpiFlow
+
+
+
+      -> location
+                                                                                                  Quantity
+                                                                          vpiPotential
+           int: vpiLineNo
+           str: vpiFile
+      -> name
+           str: vpiName
+           str: vpiFullName
+      -> scalar
+           bool: vpiScalar
+      -> size
+           int: vpiSize
+      -> vector
+           bool: vpiVector
+
+
+
+
+NOTE—Properties scalar and vector shall indicate if the branch is 1 bit or more than 1 bit.
+
+
+
+
+                                                         288
+                            Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                         Accellera Std VAMS-2023
+           Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+11.6.7 Quantities
+
+
+
+                                                                                                expr
+                                           Quantities                      vpiLeftRange
+
+                                                                                                expr
+                                            Quantity                       vpiRightRange
+      Branches                                         vpiParent
+                         vpiBranch
+                                                                                               Contribs
+
+       Nature                                         vpiBit
+
+                                            Quantity                          vpiIndex
+                                                                                                 expr
+
+
+      -> implicitly declared
+          bool: vpiImplicitDecl
+      -> real value
+          vpi_get_analog_value()
+      -> imaginary value
+          vpi_get_analog_value()
+      -> scalar
+          bool: vpiScalar
+      -> size
+          int: vpiSize
+      -> vector
+          bool: vpiVector
+      -> source
+          bool: vpiSource
+      -> equation target
+          bool: vpiEquationTarget
+
+
+
+
+                                                      289
+                         Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                            Accellera Std VAMS-2023
+              Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+11.6.8 Nets
+                                        vpiPortInst
+                ports                                                   vpiLeftRange
+                                                                                                      expr
+
+                ports                                                                                 expr
+                                                                        vpiRightRange
+                                                 vpiHighConn
+                                                                                                   assign stmt
+                      vpiLowConn
+                                                   nets                 vpiLoad
+                                                                                                      force
+             module                                   net                                          prim term
+                                             vpiParent
+                                                                                                   cont assign
+                          vpiDelay
+                                                                        vpiDriver
+          expr                                                                                        ports
+
+                                                                                                   path term
+           node
+                                                 vpiBit                                            tchk term
+       discipline
+                                                 net bit                 vpiIndex
+                                                                                                      expr
+
+       -> delay                             -> net decl assign                   -> strength
+            vpi_get_delays()                     bool: vpiNetDeclAssign                int: vpiStrength0
+                                                                                       int: vpiStrength1
+       -> expanded                          -> net type
+                                                                                       int: vpiChargeStrength
+            bool: vpiExpanded                    int: vpiNetType
+                                                                                 -> value
+       -> implicitly declared               -> scalar
+                                                                                       vpi_get_value()
+            bool: vpiImplicitDecl                bool: vpiScalar                       vpi_put_value()
+       -> location                          -> scalared declaration              -> vector
+            int: vpiLineNo                       bool: vpiExplicitScalared             bool: vpiVector
+            str: vpiFile                    -> size                              -> vectored declaration
+       -> name                                   int: vpiSize                          bool: vpiExplicitVectored
+            str: vpiName                    -> domain
+            str: vpiFullName
+                                                 int vpiDomain
+
+NOTES
+1— For vectors, net bits shall be available regardless of vector expansion.
+2— Continuous assignments and primitive terminals shall be accessed regardless of hierarchical boundaries.
+3— Continuous assignments and primitive terminals shall only be accessed from scalar nets or bit selects.
+4— For vpiPortInst and vpiPort, if the reference handle is a bit or the entire vector, the relationships shall return a
+   handle to either a port bit or the entire port, respectively.
+5— For implicit nets, vpiLineNo shall return 0, and vpiFile shall return the filename where the implicit net is first
+   referenced.
+6— Only active forces and assign statements shall be returned for vpiLoad.
+7— Only active forces shall be returned for vpiDriver.
+8—vpiDriver shall also return ports which are driven by objects other than nets and net bits.
+
+
+
+
+                                                          290
+                             Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                           Accellera Std VAMS-2023
+             Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+11.6.9 Regs
+
+
+
+                                                                            vpiPortInst
+           ports                                                                                 ports
+
+                                vpiLowConn                 vpiHighConn
+                                                                                               force
+                                                                    vpiDriver
+                                                                                            assign stmt
+                                               regs
+                                                                                                prim term
+                                                                     vpiLoad
+          scope                                  reg                                        cont assign
+                                      vpiParent
+                                                                     vpiLeftRange                 expr
+
+                                                                     vpiRightRange
+                                                                                                  expr
+                                            vpiBit
+                                                                                                tchk term
+
+                                             reg bit               vpiIndex
+                                                                                                  expr
+
+                                       -> location
+                                            int: vpiLineNo
+                                            str: vpiFile
+                                       -> name
+                                            str: vpiName
+                                            str: vpiFullName
+                                       -> scalar
+                                            bool: vpiScalar
+                                       -> size
+                                            int: vpiSize
+                                       -> value
+                                            vpi_get_value()
+                                            vpi_put_value()
+                                       -> vector
+                                            bool: vpiVector
+
+
+
+NOTES
+1— Continuous assignments and primitive terminals shall be accessed regardless of hierarchical boundaries.
+2— Continuous assignments and primitive terminals shall only be accessed from scalar regs and bit selects.
+3— Only active forces and assign statements shall be returned for vpiLoad and vpiDriver.
+
+
+
+
+                                                       291
+                          Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                          Accellera Std VAMS-2023
+            Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+11.6.10 Variables, named event
+
+
+                                                                    vpiPortInst
+             ports                                                                        ports
+
+
+                                          vpiLowConn                   vpiHighConn
+
+                                                                                           expr
+            scope                                      variables
+                                                                                                      vpiIndex
+             expr                                    integer var
+                              vpiLeftRange                                   vpiParent
+
+             expr                                       time var              vpiParent
+                              vpiRightRange
+                                                        real var
+
+                                                   -> array
+                                                        bool: vpiArray
+                                                   -> location
+                                                                                      var select
+                                                        int: vpiLineNo               -> location
+                                                        str: vpiFile                      int: vpiLineNo
+                                                   -> name                                str: vpiFile
+                                                        str: vpiName                 -> value
+                                                        str: vpiFullName                  vpi_get_value()
+                                                   -> size                                vpi_put_value()
+                                                        int: vpiSize
+                                                   -> value
+                                                        vpi_get_value()
+                                                        vpi_put_value()
+                                                   -> domain
+                                                        int: vpiDomain
+
+
+
+
+                   scope                          named event
+                                                   -> location
+                                                        int: vpiLineNo
+                                                        str: vpiFile
+                                                   -> name
+                                                        str: vpiName
+                                                        str: vpiFullName
+
+
+
+
+NOTE—vpiLeftRange and vpiRightRange shall be invalid for reals, since there can not be arrays of reals.
+
+
+
+
+                                                      292
+                         Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                           Accellera Std VAMS-2023
+             Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+11.6.11 Memory
+
+
+
+
+        scope                                       vpiLeftRange
+                                                                                  expr
+
+                                                   vpiRightRange
+                                                                                  expr
+
+                            vpiParent
+      memory
+   -> location
+        int: vpiLineNo
+        str: vpiFile
+   -> name                                        expr
+        str: vpiName
+        str: vpiFullName                               vpiIndex
+   -> size
+        int: vpiSize                                               vpiLeftRange
+                                                                                                 expr
+                                      memory word
+                                                                   vpiRightRange                 expr
+                                        -> location
+                                            int: vpiLineNo
+                                            str: vpiFile
+                                        -> name
+                                            str: vpiName
+                                            str: vpiFullName
+                                        -> size
+                                            int: vpiSize
+                                        -> value
+                                            vpi_get_value()
+                                            vpi_put_value()
+
+
+
+
+NOTES
+1— vpiSize for a memory shall return the number of words in the memory.
+2— vpiSize for a memory word shall return the number of bits in the word.
+
+
+
+
+                                                        293
+                           Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                           Accellera Std VAMS-2023
+             Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+11.6.12 Parameter, specparam
+
+
+
+              scope                                   parameter                                 expr
+                                                  -> constant type
+                                                       int: vpiConstType
+                                                  -> location
+                                                       int: vpiLineNo
+                                                       str: vpiFile
+                                                  -> name
+                                                       str: vpiName
+                                                       str: vpiFullName
+                                                  -> value
+                                                       vpi_get_value()
+
+
+
+
+             module                                spec param                                   expr
+                                                  -> constant type
+                                                       int: vpiConstType
+                                                  -> location
+                                                       int: vpiLineNo
+                                                       str: vpiFile
+                                                  -> name
+                                                       str: vpiName
+                                                       str: vpiFullName
+                                                  -> value
+                                                       vpi_get_value()
+
+
+                                                                                           parameter
+                                                                              vpiLhs
+          module                              def param
+                                             -> location
+                                                  int: vpiLineNo
+                                                                                                expr
+                                                                              vpiRhs
+                                                  str: vpiFile
+
+
+
+                                                                                           parameter
+                                                                              vpiLhs
+          module                           param assign
+                                             -> location
+                                                  int: vpiLineNo
+                                                                                                expr
+                                                                              vpiRhs
+                                                  str: vpiFile
+
+NOTES
+1— Obtaining the value from the object parameter shall return the final value of the parameter after all module
+   instantiation overrides and defparams have been resolved.
+2— vpiLhs from a param assign object shall return a handle to the overridden parameter.
+
+
+
+
+                                                       294
+                          Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                           Accellera Std VAMS-2023
+             Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+11.6.13 Primitive, prim term
+
+
+
+                                                  module
+                                                                                                  expr
+
+                              vpiDelay
+            expr                                primitive                                 prim term
+                                                    gate                                -> direction
+                                                                                                int: vpiDirection
+                                                                                        -> index
+                                                  switch                                        int: vpiTermIndex
+                                                                                        -> location
+        udp defn                                    udp                                         int: vpiLineNo
+                                                                                                str: vpiFile
+                                                  device                                -> value
+                                                                                                vpi_get_value()
+
+                                         -> definition name
+                                                str: vpiDefName
+                                         -> delay
+                                                vpi_get_delays()
+                                                vpi_put_delays()
+                                         -> location
+                                                int: vpiLineNo
+                                                str: vpiFile
+                                         -> name
+                                                str: vpiName
+                                                str: vpiFullName
+                                         -> primitive type
+                                                int: vpiPrimType
+                                         -> number of inputs
+                                                int: vpiSize
+                                         ->strength
+                                                int: vpiStrength0
+                                                int: vpiStrength1
+                                         -> value
+                                                vpi_get_value()
+                                                vpi_put_value()
+                                         -> domain
+                                                int: vpiDomain
+
+
+
+NOTES
+1— vpiSize shall return the number of inputs.
+2— For primitives, vpi_put_value() shall only be used with sequential UDP primitives.
+
+
+
+
+                                                       295
+                          Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                          Accellera Std VAMS-2023
+            Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+11.6.14 UDP
+
+
+
+
+                               udp
+
+
+
+             udp defn                                                                    io decl
+        -> definition name
+             str: vpiDefName
+        -> location
+             int: vpiLineNo
+             str: vpiFile                                                            table entry
+        -> number of inputs                                                     -> location
+             int: vpiSize                                                             int: vpiLineNo
+        -> protected                                                                  str: vpiFile
+             bool: vpiProtected                                                 -> number of symbol entries
+        -> type                                                                       int: vpiSize
+             int: vpiPrimType                                                   -> value
+                                                                                      vpi_get_value()
+
+
+
+
+                                                                                          initial
+
+
+
+
+NOTE—Only string (decompilation) and vector (ASCII values) shall be obtained for table entry objects using
+vpi_get_value(). Refer to the definition of vpi_get_value() for additional details.
+
+
+
+
+                                                         296
+                            Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                             Accellera Std VAMS-2023
+               Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+11.6.15 Module path, timing check, intermodule path
+          module
+                                         vpiDelay
+                                                                 expr                               expr
+
+
+        mod path                                                                                 path term
+                                                                    vpiModPathIn
+ -> delay                                                           vpiModPathOut    -> direction
+      vpi_get_delays()                                              vpiModDataPathIn     int: vpiDirection
+      vpi_put_delays()                                                                     -> edge
+ -> location                                                                                      int: vpiEdge
+      int: vpiLineNo
+                                    vpiCondition
+                                                                 expr                      -> location
+      str: vpiFile                                                                                int: vpiLineNo
+ -> path type                                                                                     str: vpiFile
+      int: vpiPathType
+ -> polarity
+      int: vpiPolarity
+      int: vpiDataPolarity
+                                                      inter mod path                                   ports
+ -> hasIfNone
+      bool: vpiModPathHasIfNone                       -> delay
+                                                           vpi_get_delay()
+                                                           vpi_put_delay()
+
+          module
+
+                                         vpiDelay
+                                                                 expr
+
+               tchk                                          tchk term
+                                    vpiTchkRefTerm
+    -> limit                        vpiTchkDataTerm -> edge
+                                                        int: vpiEdge
+         vpi_get_delays()
+         vpi_put_delays()                                 -> location
+    -> location                                                int: vpiLineNo
+                                                               str: vpiFile
+         int: vpiLineNo
+         str: vpiFile
+    -> tchk type                                                  expr
+         int: vpiTchkType
+
+
+                                    vpiTchkNotifier
+                                                                  expr                  vpiCondition
+                             regs
+
+
+NOTES
+1— The vpiTchkRefTerm is the first terminal for all tchks except $setup, where vpiTchkDataTerm is the first
+   terminal and vpiTchkRefTerm is the second terminal.
+2— To get to an intermodule path, vpi_handle_multi(vpiInterModPath, port1, port2) can be used.
+
+
+
+
+                                                        297
+                           Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                            Accellera Std VAMS-2023
+              Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+11.6.16 Task and function call
+
+
+
+
+                                                  tf call                                        expr
+                                                                         vpiArgument
+           task                                task call
+
+       function                                func call
+
+
+                                            sys task call
+                  vpiSysTfCall                                                          user systf
+                                           sys func call                           -> systf info
+                                                                                        p_vpi_systf_data:
+                                         -> user-defined                                 vpi_get_systf_info()
+                                              bool: vpiUserDefn
+                                         -> value
+                                              vpi_put_value()
+                                              vpi_get_value()
+                                         -> sys func type
+                                              int: vpiSysFuncType
+
+
+                                           -> tf name
+                                                str: vpiName
+                                           -> location
+                                                int: vpiLineNo
+                                                str: vpiFile
+
+
+
+
+NOTES
+1— The system task or function which invoked an application shall be accessed with vpi_handle(vpiSysTfCall,
+   NULL)
+2— vpi_get_value() shall return the current value of the system function.
+3— If the vpiUserDefn property of a system task or function call is true, then the properties of the corresponding systf
+   object shall be obtained via vpi_get_systf_info().
+4— All user-defined system tasks or functions shall be retrieved using vpi_iterate(), with vpiUserSystf as the type
+   argument, and a NULL reference argument.
+
+
+
+
+                                                        298
+                           Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                        Accellera Std VAMS-2023
+          Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+11.6.17 Continuous assignment
+
+
+
+
+                                                                                            expr
+                                                                          vpiRhs
+
+         module                        cont assign
+                                                                                            expr
+                                    -> delay                              vpiLhs
+                                          vpi_get_delays()
+                                    -> location                                             expr
+                                          int: vpiLineNo                 vpiDelay
+                                          str: vpiFile
+                                    -> net decl assign
+                                          bool: vpiNetDeclAssign
+                                    -> strength
+                                          int: vpiStrength0
+                                          int: vpiStrength1
+
+
+
+
+                                                   299
+                      Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                            Accellera Std VAMS-2023
+              Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+11.6.18 Simple expressions
+
+
+
+
+                        simple expr
+                                                         vpiUse        prim term
+                               nets
+                                                                       path term
+                               regs
+                                                                       tchk term
+                           variables
+                                                                             port
+                          parameter
+                                                                            stmt
+                            memory
+                                                                      cont assign
+                          var select
+                       memory word
+
+                       -> name
+                                                                          expr
+                                                      vpiIndex
+                            str: vpiName
+                            str: vpiFullName
+
+
+
+
+NOTES
+1— For vectors, the vpiUse relationship shall access any use of the vector or part-selects or bit-selects thereof.
+2— For bit-selects, the vpiUse relationship shall access any specific use of that bit, any use of the parent vector, and
+   any part-select which contains that bit.
+
+
+
+
+                                                        300
+                           Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                           Accellera Std VAMS-2023
+             Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+11.6.19 Expressions
+
+
+
+                            expr
+                     simple expr
+                                 vpiParent
+                                                  vpiLeftRange
+                                                                                expr
+                     part select
+                   -> location
+                                                  vpiRightRange
+                                                                                expr
+                       int: vpiLineNo
+                       str: vpiFile
+
+                      operation                   vpiOperand
+                                                                                expr
+                   -> operation type
+                       int: vpiOpType
+                   -> location
+                       int: vpiLineNo
+                       str: vpiFile
+
+                      constant
+                   -> constant type
+                       int:
+                       vpiConstType
+                   -> location
+                       int: vpiLineNo
+
+                       func call
+
+                    sys func call
+
+                    analog oper
+                                                                            discipline
+                    accessfunc
+                                                                           branches
+
+
+
+                  -> size
+                       int: vpiSize
+                  -> value
+                       vpi_get_value()
+
+
+
+NOTE—For an operator whose type is vpiMultiConcat, the first operand shall be the multiplier expression.
+
+
+
+
+                                                      301
+                         Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                        Accellera Std VAMS-2023
+          Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+11.6.20 Contribs
+
+
+
+                                          contribs
+
+                                                                                             expr
+                                          ind flow                    vpiLhs
+
+
+                                      ind potential                                          expr
+                                                                      vpiRhs
+
+   branches
+                                              flow
+                                                                                            expr
+                                         potential                   vpiRhs
+
+
+
+
+                                     -> value
+                                           vpi_get_value()
+                                     -> direct
+                                           bool:vpiDirect
+                                     -> flow
+                                           bool: vpiFlow
+
+
+
+
+                                                   302
+                      Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                         Accellera Std VAMS-2023
+           Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+11.6.21 Process, block, statement, event statement
+
+
+        module
+
+                                                        scope
+
+       process                                           stmt
+                                                                                           atomic stmt
+         initial                                        block                                     if
+        always                                     atomic stmt                                if else
+                                                                                               while
+        analog                                                                                repeat
+    -> location
+                                                                                                wait
+        int: vpiLineNo
+        str: vpiFile
+                                                                                               case
+                                                                                                 for
+                                                                                           delay control
+          block                                          stmt                              event control
+                                                                                            event stmt
+          begin
+                                                                                            assignment
+    named begin                                                                             assign stmt
+           fork                                                                              deassign
+                                                                                              disable
+     named fork                                                                                tf call
+    -> location                                                                                 forever
+        int: vpiLineNo
+        str: vpiFile                                                                             force
+                                                                                               release
+                                                                                               null stmt
+   event stmt ‘->’                                named event
+                                                                                               contribs
+    -> location
+        int: vpiLineNo
+        str: vpiFile
+
+
+
+
+                                                      303
+                         Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                           Accellera Std VAMS-2023
+             Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+11.6.22 Assignment, delay control, event control, repeat control
+
+
+
+
+                                vpiLhs
+                                                                                  delay control
+               expr
+                                               assignment                         event control
+                                vpiRhs
+               expr                           -> blocking
+                                                   bool: vpiBlocking              repeat control
+                                              -> location
+                                                   int: vpiLineNo
+                                                   str: vpiFile
+
+
+
+
+                  delay control ‘#’                                           stmt
+                    -> delay
+                         vpi_get_delays()               vpiDelay
+                    -> location                                                expr
+                         int: vpiLineNo
+                         str: vpiFile
+
+
+
+
+                                                       vpiCondition
+                  event control ‘@’
+                                                                               expr
+                    -> location
+                         int: vpiLineNo
+                         str: vpiFile
+                                                                       named event
+
+
+                                                                               stmt
+
+
+
+                    repeat control                                            expr
+                    -> location
+                         int: vpiLineNo
+                         str: vpiFile                                  event control
+
+
+
+NOTE—For delay control and event control associated with assignment, the statement shall always be NULL.
+
+
+
+
+                                                      304
+                         Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                           Accellera Std VAMS-2023
+             Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+While, repeat, wait, for, forever
+
+
+
+
+                                                                          expr
+                       while                      vpiCondition
+
+
+                      repeat
+                                                                          stmt
+                        wait
+
+                 -> location
+                     int: vpiLineNo
+                     str: vpiFile
+
+
+
+
+                       for                                                   stmt
+                                                  vpiForInitStmt
+                 -> location
+                     int: vpiLineNo                                          expr
+                     str: vpiFile                  vpiCondition
+
+                                                                             stmt
+                                                  vpiForIncStmt
+
+
+
+
+                                                                             stmt
+
+
+
+
+                      forever                                             stmt
+                 -> location
+                     int: vpiLineNo
+                     str: vpiFile
+
+
+
+
+                                                      305
+                         Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                            Accellera Std VAMS-2023
+              Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+11.6.23 If, if-else, case
+
+
+
+
+                                                                             expr
+                                if                   vpiCondition
+
+                                                                             stmt
+
+                            if else                                          stmt
+                                                     vpiElseStmt
+
+                     -> location
+                          int: vpiLineNo
+                          str: vpiFile
+
+
+
+
+                                case                                             expr
+                                                        vpiCondition
+                         -> case type
+                              int: vpiCaseType
+                         -> location
+                              int: vpiLineNo
+                              str: vpiFile
+
+
+
+
+                            case item                                            expr
+                         -> location
+                              int: vpiLineNo
+                              str: vpiFile
+
+                                                                                 stmt
+                                                              vpiStmt
+
+
+
+
+NOTES
+1— The case item shall group all case conditions which branch to the same statement.
+2— vpi_iterate() shall return NULL for the default case item since there is no expression with the default case.
+
+
+
+
+                                                        306
+                           Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                         Accellera Std VAMS-2023
+           Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+11.6.24 Assign statement, deassign, force, release, disable
+
+
+
+
+                                                                         expr
+                             force                     vpiRhs
+
+                       assign stmt                                       expr
+                                                       vpiLhs
+                      -> location
+                           int: vpiLineNo
+                           str: vpiFile
+
+
+
+
+                         deassign
+                                                                         expr
+                           release                     vpiLhs
+
+                      -> location
+                           int: vpiLineNo
+                           str: vpiFile
+
+
+
+
+                            disable              vpiScope           function
+                        -> location
+                             int: vpiLineNo
+                             str: vpiFile                              task
+
+                                                                 named fork
+
+                                                                named begin
+
+
+
+
+                                                    307
+                       Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                            Accellera Std VAMS-2023
+              Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+11.6.25 Callback, time queue
+
+
+
+
+                           callback                                               expr
+                       -> cb info
+                            p_cb_data:
+                             vpi_get_cb_info()                               prim term
+
+                                                                                  stmt
+
+                                                                           time queue
+                                                           vpiParent
+
+
+
+
+                                                  time queue
+                                                -> time
+                                                     vpi_get_time()
+
+
+
+
+NOTES
+1— To get information about the callback object, the routine vpi_get_cb_info() can be used.
+2— To get callback objects not related to the above objects, the second argument to vpi_iterate() shall be NULL.
+3— The time queue objects shall be returned in increasing order of simulation time.
+4— vpi_iterate() shall return NULL if there is nothing left in the simulation queue.
+5— If any events after read only sync remain in the current queue, then it shall not be returned as part of the iteration.
+
+
+
+
+                                                         308
+                            Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                             Accellera Std VAMS-2023
+               Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+  12. VPI routine definitions
+
+  12.1 Overview
+
+  This clause describes the Verilog Procedural Interface (VPI) routines, explaining their function, syntax, and
+  usage. The routines are listed in alphabetical order. The following conventions are used in the definitions of
+  the VPI routines.
+
+  Synopsis: A brief description of the PLI routine functionality, intended to be used as a quick reference when
+  searching for PLI routines to perform specific tasks.
+
+  Syntax: The exact name of the PLI routine and the order of the arguments passed to the routine.
+
+  Returns: The definition of the value returned when the PLI routine is called, along with a brief description
+  of what the value represents. The return definition contains the fields
+
+  Type: The data type of the C value which is returned. The data type is either a standard ANSI C type or a
+  special type defined within the PLI.
+    — Description: A brief description of what the value represents.
+
+  Arguments: The definition of the arguments passed with a call to the PLI routine. The argument definition
+  contains the fields
+    — Type: The data type of the C values which are passed as arguments. The data type is either a stan-
+          dard ANSI C type or a special type defined within the PLI.
+    — Name: The name of the argument used in the Syntax definition.
+    — Description: A brief description of what the value represents.
+
+  All arguments shall be considered mandatory unless specifically noted in the definition of the PLI routine.
+  Two tags are used to indicate arguments that might not be required:
+    — Conditional: Arguments tagged as conditional shall be required only if a previous argument is set to
+          a specific value or if a call to another PLI routine has configured the PLI to require the arguments.
+          The PLI routine definition explains when conditional arguments are required.
+    — Optional: Arguments tagged as optional can have default values within the PLI, but they can be
+          required if a previous argument is set to a specific value, or if a call to another PLI routine has con-
+          figured the PLI to require the arguments. The PLI routine definition explains the default values and
+          when optional arguments are required.
+
+  Related routines: A list of PLI routines which are typically used with, or provide similar functionality to,
+  the PLI routine being defined. This list is provided as a convenience to facilitate finding information in this
+  standard. It is not intended to be all-inclusive and it does not imply the related routines have to be used.
+
+
+  12.2 vpi_chk_error()
+
+
+                                                    vpi_chk_error()
+
+Synopsis:      Retrieve information about VPI routine errors.
+
+Syntax:        vpi_chk_error(error_info_p)
+
+                     Type          Description
+
+
+
+
+                                                         309
+                            Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+

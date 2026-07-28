@@ -1,26 +1,53 @@
-# LRM ground-truth text (pending download)
+# LRM ground-truth text
 
-This directory will hold the Verilog-AMS LRM converted to verbatim, greppable
-per-clause text files, plus a generated `INDEX.md` (topic -> file + PDF page).
-Agents grep these files instead of recalling the standard from memory.
+Verbatim, greppable per-clause text of the Verilog-AMS Language Reference
+Manual. Agents grep these files instead of recalling the standard from memory
+(see `.claude/skills/verilog-ams/SKILL.md`, "LRM ground truth — quote-or-grep").
 
-## Status: source PDF not yet available in this environment
+## Status: populated
 
-The remote session's network egress policy blocks `accellera.org`, so the PDF
-could not be fetched automatically. To complete the (one-time) conversion:
+Source: **`VAMS-LRM-2023.pdf`** (Accellera Std VAMS-2023, dated Feb 14 2024,
+442 pages), committed at the repo root by the maintainer — do **not** re-download
+it. Converted by `scripts/lrm_convert.py` with `pdftotext -layout`; no LLM is in
+the loop, so nothing here can be mis-distilled.
 
-1. Either add `accellera.org` to the environment's network allowlist
-   (Claude Code on the web -> environment settings -> network policy), or
-   download the PDF yourself and commit/place it at `docs/VAMS-LRM-2023.pdf`:
-   https://accellera.org/images/downloads/standards/v-ams/VAMS-LRM-2023.pdf
-2. Run: `python3 scripts/lrm_convert.py`
-   (needs `pypdf` and poppler's `pdftotext`; the script is deterministic and
-   involves no LLM — the text lands here verbatim.)
+Contents of this directory:
 
-The script also extracts the formal-syntax (BNF) annex verbatim to
-`.claude/skills/verilog-ams/references/grammar_bnf.txt` and writes `INDEX.md`
-from the PDF bookmarks.
+| File | What |
+|------|------|
+| `INDEX.md` | Topic map: clause -> file + PDF page, generated from the PDF bookmarks |
+| `NN_<slug>.txt` | One file per top-level clause/annex, verbatim (22 files, ~1.3 MB) |
 
-Note: the repo docs reference LRM 2.4 (2014); VAMS-LRM-2023 is Accellera's
-newer revision of the same standard. Keep clause citations tagged with the
-revision they came from.
+The formal-syntax (BNF) annex is additionally copied verbatim to
+`.claude/skills/verilog-ams/references/grammar_bnf.txt` — check that first when
+the question is "is this construct legal, and where may it appear".
+
+Clause files deliberately **overlap by one page**: a clause can end on the page
+carrying the next clause's heading, and duplicated text is preferable to a
+grep-invisible tail. `INDEX.md` attributes each subsection to the clause that
+actually owns it, so the page map itself has no such overlap.
+
+## Regenerating
+
+Only needed if the PDF is replaced with a different revision:
+
+```sh
+pip install pypdf              # bookmarks/outline
+apt-get install poppler-utils  # pdftotext
+python3 scripts/lrm_convert.py                  # picks up ./VAMS-LRM-2023.pdf
+python3 scripts/lrm_convert.py path/to/other.pdf
+```
+
+The script splits on top-level bookmarks; given a PDF with no outline it falls
+back to fixed 50-page chunks, so the text stays greppable either way.
+
+## Citing
+
+The repo docs elsewhere reference LRM 2.4 (2014); VAMS-2023 is Accellera's newer
+revision of the same standard. **Tag every clause citation with the revision it
+came from** — e.g. "LRM-2023 §5.6.1" — since clause numbering has moved between
+revisions.
+
+Page numbers: `INDEX.md` lists *PDF* pages (1-based position in the file). In the
+body of the document these run exactly 13 ahead of the printed page numbers used
+by the LRM's own table of contents and cross-references (PDF p. 14 = printed p. 1).

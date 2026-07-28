@@ -1,0 +1,162 @@
+                                          Accellera Std VAMS-2023
+            Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+Annex B
+(normative)
+List of keywords
+
+Keywords are predefined nonescaped identifiers that define Verilog-AMS language constructs. An escaped
+identifier shall not be treated as a keyword. Verilog-AMS reserves the keywords listed in Table B.1.
+
+                                   Table B.1—Reserved keywords
+
+ above                                 default                                  idt_nature
+ abs                                   defparam                                 if
+ absdelay                              design                                   ifnone
+ absdelta                              disable                                  incdir
+ abstol                                discipline                               include
+ access                                discrete                                 inf
+ acos                                  domain                                   initial
+ acosh                                 driver_update                            initial_step
+ ac_stim                               edge                                     inout
+ aliasparam                            else                                     input
+ always                                end                                      instance
+ analog                                endcase                                  integer
+ analysis                              endconfig                                join
+ and                                   endconnectrules                          laplace_nd
+ asin                                  enddiscipline                            laplace_np
+ asinh                                 endfunction                              laplace_zd
+ assign                                endgenerate                              laplace_zp
+ atan                                  endmodule                                large
+ atan2                                 endnature                                last_crossing
+ atanh                                 endparamset                              liblist
+ automatic                             endprimitive                             library
+ begin                                 endspecify                               limexp
+ branch                                endtable                                 ln
+ break                                 endtask                                  ln1p
+ buf                                   event                                    localparam
+ bufif0                                exclude                                  log
+ bufif1                                exp                                      macromodule
+ case                                  expm1                                    max
+ casex                                 final_step                               medium
+ casez                                 flicker_noise                            merged
+ ceil                                  floor                                    min
+ cell                                  flow                                     module
+ cmos                                  for                                      nand
+ config                                force                                    nature
+ connect                               forever                                  negedgenmos
+ connectmodule                         fork                                     noise_table
+ connectrules                          from                                     noise_table_log
+ continue                              function                                 nor
+ continuous                            generate                                 noshowcancelled
+ cos                                   genvar                                   not
+ cosh                                  ground                                   notif0
+ cross                                 highz0                                   notif1
+ ddt                                   highz1                                   or
+ ddt_nature                            hypot                                    output
+ ddx                                   idt                                      parameter
+ deassign                              idtmod                                   paramset
+
+
+
+
+                                                     387
+                        Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                      Accellera Std VAMS-2023
+        Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+                       Table B.1—Reserved keywords (continued)
+
+pmos                               showcancelled                            trior
+posedge                            signed                                   trireg
+potential                          slew                                     units
+pow                                small                                    unsigned
+primitive                          specify                                  use
+pull0                              specparam                                uwire
+pull1                              split                                    vectored
+pulldown                           sqrt                                     wait
+pullup                             string                                   wand
+pulsestyle_ondetect                strong0                                  weak0
+pulsestyle_onevent                 strong1                                  weak1
+rcmos                              supply0                                  while
+real                               supply1                                  white_noise
+realtime                           table                                    wire
+reg                                tan                                      wor
+release                            tanh                                     wreal
+repeat                             task                                     xnor
+resolveto                          time                                     xor
+return                             timer                                    zi_nd
+rnmos                              tran                                     zi_np
+rpmos                              tranif0                                  zi_zd
+rtran                              tranif1                                  zi_zp
+rtranif0                           transition
+rtranif1                           tri
+scalared                           tri0
+sin                                tri1
+sinh                               triand
+
+
+
+
+                                                 388
+                    Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                           Accellera Std VAMS-2023
+             Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+Annex C
+(normative)
+Analog language subset
+
+This annex defines a working subset of Verilog-AMS HDL for analog-only products.
+
+
+C.1 Verilog-A overview
+
+This Verilog-A subset defines a behavioral language for analog only systems. Verilog-A is derived from the
+IEEE Std 1364 Verilog specification using a minimum number of constructs for analog and mixed-signal
+behavioral descriptions. This Annex is intended to cover the definition and semantics of Verilog-A.
+
+The intent of Verilog-A is to let designers of analog systems and integrated circuits create and use modules
+which encapsulate high-level behavioral descriptions of systems and components. The behavior of each
+module can be described mathematically in terms of its terminals and external parameters applied to the
+module. These behavioral descriptions can be used in many disciplines such as electrical, mechanical, fluid
+dynamics, and thermodynamics.
+
+Verilog-A has been defined to be applicable to both electrical and non-electrical systems description. It sup-
+ports conservative and signal-flow descriptions by using the terminology for these descriptions using the
+concepts of nodes, branches, and terminals. The solution of analog behaviors which obey the laws of conser-
+vation fall within the generalized form of Kirchhoff’s Potential and Flow Laws (KPL and KFL). Both of
+these are defined in terms of the quantities associated with the analog behaviors.
+
+
+C.2 Verilog-A language features
+
+The Verilog-A subset provides access to a salient set of features of the full modeling language that allow
+analog designers the ability to model analog systems:
+  — Verilog-A modules are compatible with Verilog-AMS HDL.
+  — Analog behavioral modeling descriptions are contained in separate analog blocks.
+  — Branches can be named for easy selection and access.
+  — Parameters can be specified with valid range limits.
+  — Systems can be modeled by using expressions consisting of operators, variables, and signals:
+        — a full set of operators including trigonometric functions, integrals, and derivatives;
+        — a set of waveform filters to modify the waveform results for faster and more accurate simulation
+            like transition, slew, Laplace, and Z-domain;
+        — a set of events to control when certain code is simulated;
+        — selection of the simulation time step for simulation control;
+        — support for accessing SPICE primitives from within the language.
+
+
+C.3 Lexical conventions
+
+With the exception of certain keywords required for Verilog-AMS HDL, Clause 2 shall be applicable to
+both Verilog-A and Verilog-AMS HDL. All Verilog-AMS HDL keywords shall be supported by Verilog-A
+
+
+
+
+                                                      389
+                         Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+
