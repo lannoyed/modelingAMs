@@ -3,7 +3,7 @@
 // so each value keeps its own elaboration-time range guard rather than being
 // a bare macro. This comma-chained, semicolon-free shape (repeated
 // `parameter real` keyword per line) is only legal spliced inside #( ... ):
-// per VAMS-2023 Annex A.2, `module_parameter_port_list ::= #( parameter_declaration
+// per LRM-2023 Annex A.2, `module_parameter_port_list ::= #( parameter_declaration
 // {, parameter_declaration} )` is the one grammar rule that chains whole
 // parameter_declarations with commas and no terminating `;`; everywhere else
 // (module body) each parameter_declaration is its own `;`-terminated

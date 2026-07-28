@@ -29,6 +29,27 @@
 //   `#(thigh)` waits the same rounded delta every cycle the clock is perfectly
 //   periodic (a fixed sub-precision offset, not accumulating drift).
 //
+// LRM/Symphony features (clauses verified against docs/lrm/, see
+// scripts/lrm_cite_check.py):
+//   digital engine LRM-2023 8.5: "The scheduling semantics for Verilog-HDL
+//                  simulation are outlined in Clause 11 of IEEE Std 1364
+//                  Verilog." The `#`-delayed always loop is scheduled there,
+//                  which is the whole point -- one event per edge instead of
+//                  a continuous source the analog solver has to integrate.
+//   D2A boundary   LRM-2023 7.8: "Automatic insertion of connect modules is
+//                  performed when signals and ports with continuous time
+//                  domain and discrete time domain disciplines are connected
+//                  together." That happens where `clk` reaches an analog
+//                  consumer, and it is why edge shaping belongs to the
+//                  consumer (see below), not here.
+//   $error         LRM-2023 9.7.3, severity system tasks, used by the range
+//                  guard below.
+//   `timescale     NOT a Verilog-AMS construct -- LRM-2023 3.4 calls it "the
+//                  `timescale directive of IEEE Std 1364 Verilog", and clause
+//                  10 (compiler directives) does not define it. `tperiod`
+//                  being "in ns" is therefore an IEEE 1364 property, which is
+//                  exactly why it is expressed directly in that unit.
+//
 // Edge shaping is NOT done here: `clk` is a raw digital `wire`. The finite
 // rise/fall Newton needs at the analog boundary is applied by the CONSUMER via
 // transition() (repo convention, e.g. inside generic_switch), so shaping the

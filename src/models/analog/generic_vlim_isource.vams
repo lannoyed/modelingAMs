@@ -50,13 +50,28 @@
 //   fatal for a 1 nA one. Scaling the knee to |iset| makes the model behave
 //   identically across ten decades of programmed current.
 //
-// LRM/Symphony features used: conservative `electrical` branch contributions
-// (`<+`); `transition()` applied to the enable at the point of use, relying on
-// Symphony's automatic D2A connect module for the `en` wire (no
-// project-specific connect module -- see pitfalls/connect_rules.md); `ddt()`
-// for the output capacitance. Deliberately NO `$discontinuity`: nothing in
-// this model steps, so announcing a discontinuity would only cost the solver a
-// pointless re-evaluation.
+// LRM/Symphony features used (clauses verified against docs/lrm/, see
+// scripts/lrm_cite_check.py):
+//   electrical     LRM-2023 Annex D D.1 -- standard discipline, from the
+//                  Accellera header; this repo declares none of its own.
+//   `<+`           LRM-2023 5.6: "The branch contribution statement is used in
+//                  the analog block to describe continuous-time behavior
+//                  between a module's analog nets and ports."
+//   transition()   LRM-2023 4.5.8: "transition() smooths out piecewise
+//                  constant waveforms" -- applied to the enable at its point
+//                  of use, not at the boundary.
+//   ddt()          LRM-2023 4.5.3: "The ddt operator computes the time
+//                  derivative of its argument" -- the output capacitance.
+//   connect module LRM-2023 7.8, automatic insertion for the `en` wire; no
+//                  project-specific connect module (see
+//                  pitfalls/connect_rules.md).
+//   one analog block per module -- Symphony restriction, not the LRM, which
+//                  permits several. See
+//                  ../../../.claude/skills/verilog-ams/symphony_deviations.md
+//                  row 2.
+//
+// Deliberately NO `$discontinuity`: nothing in this model steps, so announcing
+// a discontinuity would only cost the solver a pointless re-evaluation.
 //
 // Range guards: sub-module (meant to be instantiated with per-instance
 // overrides), so the ANSI header stays bare -- no `from`/`exclude` -- and

@@ -14,6 +14,24 @@
 // not own that boundary, so it declares no connect module (see
 // pitfalls/connect_rules.md).
 //
+// LRM/Symphony features (clauses verified against docs/lrm/, see
+// scripts/lrm_cite_check.py):
+//   digital engine LRM-2023 8.5: "The scheduling semantics for Verilog-HDL
+//                  simulation are outlined in Clause 11 of IEEE Std 1364
+//                  Verilog." This module is pure event-driven logic, so it
+//                  runs entirely under that scheduler -- nothing here ever
+//                  enters the analog solver.
+//   D2A boundary   LRM-2023 8.5 -- a consumer that reads `q`/`qn` from an
+//                  analog block crosses via an explicit D2A event, which is
+//                  what the automatic connect module (LRM-2023 7.8) provides
+//                  and what makes transition() the consumer's job, not this
+//                  module's.
+//   `timescale     NOT a Verilog-AMS construct. LRM-2023 3.4 calls it "the
+//                  `timescale directive of IEEE Std 1364 Verilog", and
+//                  clause 10 (compiler directives) does not define it. The
+//                  repo-wide 1ns/1ps unit is a Verilog inheritance, so cite
+//                  IEEE 1364 for it and never a VAMS clause.
+//
 // Behavioral, not structural. This is NOT two cross-coupled NOR gates -- a
 // structural pair is a zero-delay combinational loop that must invent a gate
 // delay `tpd` just to be simulable, and then leaks gate-delay races and a
@@ -72,6 +90,7 @@
 // resolved level). Input thresholds/hysteresis are owned by the A2D connect
 // module at any analog boundary, not here.
 
+`timescale 1ns / 1ps
 `include "disciplines.vams"
 
 module generic_latch #(

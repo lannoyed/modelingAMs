@@ -13,9 +13,20 @@ Checks (E = error, W = warning):
   E realtime      $realtime inside an analog block ($abstime is the analog clock)
   E contrib-ctx   `<+` contribution outside an analog block (e.g. always/initial)
   E delay-analog  `#` delay inside an analog block (delays are digital-only)
-  E discipline    discipline/nature declared outside src/disciplines/disciplines.vams
+  E discipline    discipline/nature declared inside a model (they belong in
+                  src/disciplines/, and only if not already standard)
   E modname       module name != filename stem
+  E keyword       declared identifier collides with a reserved keyword (Annex B)
+  E std-discipline redeclares a nature/discipline the standard defines (Annex D)
   W no-analog     file uses electrical/branch quantities but has no analog block
+
+The last two are derived from the LRM's own annexes rather than typed from
+memory — see scripts/lrm_annex_data.py and scripts/data/. Both are regression
+guards: neither catches anything on the tree today, which is the intent. The
+`std-discipline` rule exists because the repo *did* carry a local redeclaration
+of the standard `voltage` and `current` disciplines until 2026-07-28, and the
+next person reaching for `discipline voltage` should be stopped at lint time
+rather than three models later.
 
 Exit status: number of errors (0 = clean).
 """
@@ -25,15 +36,59 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-DISCIPLINES_FILE = REPO / "src" / "disciplines" / "disciplines.vams"
+MODELS_DIR = REPO / "src" / "models"
+TESTDATA = Path(__file__).resolve().parent / "testdata"
+DATA = Path(__file__).resolve().parent / "data"
 
 TIMESCALE_RE = re.compile(r"`timescale\s+1\s*ns\s*/\s*1\s*ps")
 CONTRIB_RE = re.compile(r"<\+")
 DELAY_RE = re.compile(r"(^|\s)#\s*[\w(]")
 DISCIPLINE_RE = re.compile(r"^\s*(discipline|nature)\b")
+DISCIPLINE_DECL_RE = re.compile(r"^\s*(discipline|nature)\s+\\?(\w+)")
+# Identifier-introducing positions. Not a parser: these are the declaration
+# forms this library actually uses, and a missed form costs a missed warning,
+# never a false one.
+DECL_NAME_RE = re.compile(
+    r"^\s*(?:parameter|localparam|input|output|inout|electrical|wire|reg|real|"
+    r"integer|genvar|voltage|current|thermal)\b"
+    r"(?:\s+(?:real|integer|signed|string))?\s+(?P<names>[^;=)]+)"
+)
 MODULE_RE = re.compile(r"^\s*module\s+([A-Za-z_]\w*)")
 ANALOG_START_RE = re.compile(r"^\s*analog\b(?!\s+function)")
 QUANTITY_RE = re.compile(r"\b[VI]\s*\(")
+
+
+def load_data(name: str) -> list[str]:
+    """Read a generated annex extract; missing file disables its check."""
+    path = DATA / name
+    if not path.exists():
+        return []
+    return [l for l in path.read_text().splitlines() if l and not l.startswith("#")]
+
+
+KEYWORDS = set(load_data("vams_keywords.txt"))
+STD_NAMES = {row.split("\t")[1]: row.split("\t")[0]
+             for row in load_data("vams_std_disciplines.txt") if "\t" in row}
+
+
+def declared_names(line: str):
+    """Identifiers a declaration line introduces, best-effort."""
+    m = DECL_NAME_RE.match(line)
+    if not m:
+        return
+    for chunk in m.group("names").split(","):
+        chunk = re.sub(r"\[[^\]]*\]", "", chunk).strip()
+        if re.fullmatch(r"[A-Za-z_]\w*", chunk):
+            yield chunk
+
+
+def in_models(path: Path) -> bool:
+    """True for files under src/models/ (where no discipline may be declared)."""
+    try:
+        path.resolve().relative_to(MODELS_DIR)
+        return True
+    except ValueError:
+        return False
 
 
 def strip_comments(lines):
@@ -110,8 +165,17 @@ def lint(path: Path):
             errors.append((n, "contrib-ctx", "`<+` contribution outside analog block"))
         if DELAY_RE.search(line) and in_analog(idx):
             errors.append((n, "delay-analog", "`#` delay inside analog block"))
-        if DISCIPLINE_RE.match(line) and path.resolve() != DISCIPLINES_FILE:
-            errors.append((n, "discipline", "discipline/nature declared outside disciplines.vams"))
+        if DISCIPLINE_RE.match(line) and in_models(path):
+            errors.append((n, "discipline", "discipline/nature declared inside a model — put it in src/disciplines/"))
+        decl = DISCIPLINE_DECL_RE.match(line)
+        if decl and decl.group(2) in STD_NAMES:
+            errors.append((n, "std-discipline",
+                           f"'{decl.group(2)}' is a standard {STD_NAMES[decl.group(2)]} "
+                           f"(LRM-2023 Annex D §D.1) — do not redeclare it"))
+        for name in declared_names(line):
+            if name in KEYWORDS:
+                errors.append((n, "keyword",
+                               f"'{name}' is a reserved keyword (LRM-2023 Annex B)"))
 
     if not regions and any(QUANTITY_RE.search(l) for l in lines):
         warnings.append((1, "no-analog", "V()/I() used but no analog block found"))
@@ -119,16 +183,48 @@ def lint(path: Path):
     return errors, warnings
 
 
+def rel(path: Path) -> str:
+    """Repo-relative where possible; a path outside the repo prints as-is."""
+    try:
+        return str(path.relative_to(REPO))
+    except ValueError:
+        return str(path)
+
+
+def self_test() -> int:
+    """Lint the fixtures and assert each is classified as its name promises.
+
+    The annex-derived checks catch nothing on the real tree by design, so
+    without fixtures they would be untested code that silently stops working.
+    """
+    expected = {
+        "lint_std_discipline.vams": {"std-discipline"},
+        "lint_keyword.vams": {"keyword"},
+    }
+    failures = 0
+    for name, want in expected.items():
+        errors, _ = lint(TESTDATA / name)
+        got = {code for _, code, _ in errors}
+        ok = got == want
+        failures += not ok
+        print(f"  {'PASS' if ok else 'FAIL'} {name}: expected {want}, got {got or '{}'}")
+    print(f"vams_lint self-test: {len(expected)} fixture(s), {failures} failure(s)")
+    return failures
+
+
 def main() -> int:
-    targets = [Path(a) for a in sys.argv[1:]] or sorted((REPO / "src" / "models").rglob("*.vams"))
+    if "--self-test" in sys.argv:
+        return min(self_test(), 255)
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    targets = [Path(a) for a in args] or sorted((REPO / "src" / "models").rglob("*.vams"))
     total_errors = 0
     for f in targets:
         errors, warnings = lint(f)
         total_errors += len(errors)
         for n, code, msg in errors:
-            print(f"{f.relative_to(REPO) if f.is_absolute() else f}:{n}: error [{code}] {msg}")
+            print(f"{rel(f)}:{n}: error [{code}] {msg}")
         for n, code, msg in warnings:
-            print(f"{f.relative_to(REPO) if f.is_absolute() else f}:{n}: warning [{code}] {msg}")
+            print(f"{rel(f)}:{n}: warning [{code}] {msg}")
     print(f"vams_lint: {len(targets)} file(s), {total_errors} error(s)")
     return min(total_errors, 255)
 

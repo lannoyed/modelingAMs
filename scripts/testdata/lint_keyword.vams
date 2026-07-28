@@ -1,0 +1,11 @@
+// Fixture: identifiers colliding with Annex B reserved keywords.
+// Expected: keyword (twice — `from` and `inf`).
+`timescale 1ns / 1ps
+
+module lint_keyword #(
+    parameter real from = 1.0
+) (
+    inout p, n
+);
+    real inf;
+endmodule

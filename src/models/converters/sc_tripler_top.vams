@@ -24,14 +24,32 @@
 //   tier 2 (<= 2*Vin):  S3a, S3b, S4a        (C1_top/N2/C2_bot sit at 2*Vin in phi2)
 //   tier 3 (<= 3*Vin):  S4b                 (C2_top/Vout sit at 3*Vin in phi2)
 //
-// LRM/Symphony features: conservative `electrical` nodes throughout the charge-
-// transfer path; `phi1`/`phi2` are plain digital `wire`s, connected straight
-// into each `generic_switch` instance -- the digital<->analog boundary is
-// resolved inside generic_switch via Symphony's automatic connect modules
-// (see disciplines.vams), not a project-specific connect module. Capacitors
-// are direct `I <+ C*ddt(V)` contributions (a one-line primitive doesn't earn
-// its own sub-module); switches are composed from the reusable
-// `generic_switch`.
+// LRM/Symphony features (clauses verified against docs/lrm/, see
+// scripts/lrm_cite_check.py):
+//   electrical     LRM-2023 Annex D D.1 defines it (potential Voltage, flow
+//                  Current) -- it is standard, arriving with the `include of
+//                  the Accellera disciplines.vams header. This repo declares
+//                  no disciplines of its own (see src/disciplines/README.md).
+//   `<+`           LRM-2023 5.6: "The branch contribution statement is used in
+//                  the analog block to describe continuous-time behavior
+//                  between a module's analog nets and ports."
+//   ddt()          LRM-2023 4.5.3: "The ddt operator computes the time
+//                  derivative of its argument" -- the capacitors here are
+//                  direct I <+ C*ddt(V) contributions, since a one-line
+//                  primitive does not earn its own sub-module.
+//   connect module LRM-2023 7.8 -- resolved inside each generic_switch
+//                  instance by Symphony's automatic insertion, not by a
+//                  project-specific connect module.
+//   `from` in the ANSI header -- legal per LRM-2023 Annex A.2 but rejected by
+//                  Symphony on sub-modules; kept here because this is a `_top`
+//                  module, which the failure was never reproduced on. See
+//                  ../../../.claude/skills/verilog-ams/symphony_deviations.md
+//                  row 1 and its scope note.
+//
+// Conservative `electrical` nodes run throughout the charge-transfer path;
+// `phi1`/`phi2` are plain digital `wire`s, connected straight into each
+// `generic_switch` instance. Switches are composed from that reusable
+// sub-module rather than re-deriving conductance equations per site.
 //
 // Design patterns: Strategy on generic_switch's `ron` (0 isolates the SSL
 // asymptote, raising it brings in FSL -- same equation, no branching).
@@ -49,7 +67,7 @@
 // (the reason generic_switch's own header stays bare) isn't a constraint
 // here, so this module keeps the ANSI-header + <NAME>_PARAM.vams convention
 // with `from (0:inf)` elaboration-time range guards, spliced directly inside
-// `#( ... )` -- the one grammar context (VAMS-2023 module_parameter_port_list)
+// `#( ... )` -- the one grammar context (LRM-2023 module_parameter_port_list)
 // where a comma-chained, semicolon-free run of `parameter_declaration`s is
 // legal. c1/c2 (which this module reads directly in its own `<+`
 // contributions) get that same elaboration-time check for free from the
@@ -62,6 +80,7 @@
 // (separation of concerns: this model contains no drive source, including no
 // clock/phase generator).
 
+`timescale 1ns / 1ps
 `include "disciplines.vams"
 `include "constants.vams"
 

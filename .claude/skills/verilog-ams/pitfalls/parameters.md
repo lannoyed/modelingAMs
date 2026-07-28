@@ -1,5 +1,10 @@
 # Pitfall: Parameter declaration & override (Symphony)
 
+> Two findings below are **tool nonconformances, not LRM rules** — `from` in an
+> ANSI header, and one `analog` block per module. Both now have rows in
+> `../symphony_deviations.md` with their reproduced error text. Read that first;
+> the dated entries here keep the full reasoning and the correction history.
+
 ## Rules
 - Declare parameters in the **ANSI-style module header**, not as body statements:
   ```verilog
@@ -58,7 +63,7 @@
   ```
   **Only `` `include`` a `_PARAM.vams` file inside `#( ... )`, never inside the
   module body.** Its content is a comma-chained run of complete
-  `parameter_declaration`s with no terminating `;` — per VAMS-2023 Annex A.2,
+  `parameter_declaration`s with no terminating `;` — per LRM-2023 Annex A.2,
   that shape is legal *only* inside `module_parameter_port_list`
   (`#( parameter_declaration {, parameter_declaration} )`); the module body
   requires each `parameter_declaration` to be its own `;`-terminated
@@ -107,7 +112,7 @@ rebrand) fails:
 ```
 [Failure] Syntax error : received keyword 'from' while expecting ')'
 ```
-Traced against VAMS-2023 Annex A.2 grammar before concluding anything:
+Traced against LRM-2023 Annex A.2 grammar before concluding anything:
 `module_parameter_port_list ::= # ( parameter_declaration {, parameter_declaration} )`
 and body-level `non_port_module_item ::= ... | parameter_declaration ;` both
 resolve through the *same* `parameter_declaration -> list_of_param_assignments
@@ -201,7 +206,7 @@ reference implementation.
 ## 2026-07-03 (final) — REVISE — guard block: plain `initial`, not `analog`/`@(initial_step)`
 Further refines the same guard, same conclusion elsewhere unchanged. Symphony
 accepts exactly **one `analog` block per module** — note this sits in tension
-with VAMS-2023 §6.2's own text ("A module definition may have multiple analog
+with LRM-2023 §6.2's own text ("A module definition may have multiple analog
 blocks... internally combine into a single analog block in the order that
 [they] appear"), so, same pattern as the ANSI-header `from` finding, treat it
 as a tool restriction to design around, not a spec rule. Nesting the guard

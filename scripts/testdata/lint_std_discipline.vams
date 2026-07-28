@@ -1,0 +1,12 @@
+// Fixture: redeclaring a standard discipline inside a model.
+// Expected: std-discipline only. The companion `discipline` check fires for
+// files under src/models/; this fixture lives in scripts/testdata/, so it
+// isolates the annex-derived rule.
+`timescale 1ns / 1ps
+
+discipline voltage
+  potential Voltage;
+enddiscipline
+
+module lint_std_discipline (inout p);
+endmodule

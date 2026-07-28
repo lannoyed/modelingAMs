@@ -1,7 +1,8 @@
 # modelingAMs
 
 Verilog-AMS behavioral model library for analog/mixed-signal blocks, targeting
-**Siemens Questa ADMS / Symphony** (Verilog-AMS LRM 2.4).
+**Siemens Questa ADMS / Symphony** (Accellera Std VAMS-2023; the normative text
+is committed under `docs/lrm/`).
 
 ## Scope
 Three stages per block, and nothing downstream:
@@ -11,7 +12,8 @@ Three stages per block, and nothing downstream:
 Testbenches, driver modules, analysis setups, and verification are out of scope.
 
 ## Layout
-- `src/disciplines/` — shared `disciplines.vams` (single source of discipline truth)
+- `src/disciplines/` — project-specific disciplines only; currently empty, since
+  every discipline this library uses is standard (LRM-2023 Annex D §D.1)
 - `src/models/analog/` — op-amps, LDOs, filters (conservative electrical)
 - `src/models/converters/` — ADC/DAC, PLL (mixed-signal)
 - `src/models/sensors/` — transducers (physical-domain -> electrical)
@@ -26,7 +28,27 @@ under `.claude/skills/` provides vetted pattern skeletons and a self-upgrade loo
 model ends with a `SKILL-UPDATE:` line whose accepted deltas fold back into the skill,
 so the starting point improves over time.
 
+## Checks
+
+    sh scripts/check_all.sh           # everything, stops at the first failure
+    sh scripts/check_all.sh --fast    # skip the PDF reconversion
+
+Run it before committing — there is no CI. Steps 1–4 need nothing but stdlib
+Python; step 5 needs `pypdf` + `poppler-utils` and skips itself with a notice.
+
+| Script | Proves |
+|--------|--------|
+| `vams_lint.py` | Structural rules from CLAUDE.md hold in every model |
+| `lrm_cite_check.py` | Every LRM citation and quoted span in the repo really says that, in that clause |
+| `lrm_symbols.py --check` | The symbol index matches `docs/lrm/` |
+| `lrm_annex_data.py --check` | The linter's keyword/discipline data matches Annexes B and D |
+| `lrm_convert.py --check` | `docs/lrm/` is still a pure function of the PDF — nobody hand-edited ground truth |
+
+Looking something up in the standard:
+
+    python3 scripts/lrm_lookup.py transition    # -> paste-ready citation + quote
+
 ## Conventions
 - Model file == module name; stimulus plan is `stimuli/<block>.md`.
-- Never redeclare a discipline outside `src/disciplines/disciplines.vams`.
+- Never declare a discipline or nature the standard already defines (Annex D §D.1).
 - Every parameter range-guarded; every discontinuity smoothed for the Newton solver.
