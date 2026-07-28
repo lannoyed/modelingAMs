@@ -21,6 +21,14 @@ Checks (E = error, W = warning):
                   repo declares ports by name in the list and gives direction and
                   discipline in the body, so a port is declared exactly once
                   (LRM-2023 §6.2). The ANSI *parameter* list #( ... ) is fine.
+  E ansi-value-range  `from`/`exclude` inside the #( ... ) parameter list, which
+                  Symphony rejects (symphony_deviations.md row 1)
+  E seconds-to-delay  a `#` delay carrying a seconds-valued quantity: under the
+                  repo-wide 1ns/1ps it means that many *nanoseconds*, so 1e-9
+                  rounds to zero rather than meaning 1 ns
+  E provenance    model header does not say whether Symphony ever elaborated it
+  W param-guard   a generic_* parameter with no runtime range guard that is not a
+                  pure passthrough into a sub-module instantiation
   E keyword       declared identifier collides with a reserved keyword (Annex B)
   E std-discipline redeclares a nature/discipline the standard defines (Annex D)
   W no-analog     V()/I() used outside every analog and procedural block (a
@@ -74,6 +82,22 @@ MODULE_RE = re.compile(r"^\s*module\s+([A-Za-z_]\w*)")
 ANALOG_START_RE = re.compile(r"^\s*analog\b(?!\s+function)")
 PROC_START_RE = re.compile(r"^\s*(always|initial)\b")
 DIRECTION_RE = re.compile(r"\b(input|output|inout)\b")
+INITIAL_START_RE = re.compile(r"^\s*initial\b")
+VALUE_RANGE_RE = re.compile(r"\b(from|exclude)\b")
+PARAM_DECL_RE = re.compile(
+    r"^\s*parameter\s+(?:real|integer)\s+(?P<name>[A-Za-z_]\w*)")
+INSTANCE_OVERRIDE_RE = re.compile(r"\.\w+\s*\(\s*(?P<name>[A-Za-z_]\w*)\s*\)")
+# A `#` delay: `#(expr)` or `#ident` / `#12.5`.
+DELAY_ARG_RE = re.compile(r"#\s*(?:\(\s*(?P<paren>[^)]*?)\s*\)|(?P<bare>[\w.]+))")
+UNIT_SECONDS_RE = re.compile(r"\[s\]")
+NAMED_DECL_RE = re.compile(r"^\s*(?:parameter|localparam)\s+(?:real|integer)\s+"
+                           r"(?P<name>[A-Za-z_]\w*)")
+PROVENANCE_RE = re.compile(
+    r"^\s*//\s*Symphony:\s*(not yet elaborated|elaborated\s+\d{4}-\d{2}-\d{2})\b")
+# Below this, a `#` argument cannot be a count of `timescale units (ns) — it is a
+# seconds-valued number that will round to zero.
+DELAY_MIN_PLAUSIBLE = 1e-3
+GENERIC_PREFIX = "generic_"
 QUANTITY_RE = re.compile(r"\b[VI]\s*\(")
 
 # --docs mode: Verilog embedded in Markdown.
@@ -145,6 +169,108 @@ def port_list(lines, module_idx: int):
             continue
         return inner
     return None
+
+
+def param_port_list(lines, module_idx: int):
+    """The `#( ... )` parameter port list text, or None."""
+    buf, depth = [], 0
+    for line in lines[module_idx:]:
+        buf.append(line)
+        depth += line.count("(") - line.count(")")
+        if depth == 0 and ";" in line:
+            break
+    header = "\n".join(buf)
+    for start, inner in paren_groups(header):
+        if header[:start].rstrip().endswith("#"):
+            return inner
+    return None
+
+
+def seconds_valued_names(raw_lines) -> set:
+    """Parameters/localparams whose unit comment says seconds.
+
+    Read from the *raw* lines: the unit lives in the trailing `//` comment, which
+    every other check deliberately strips. A name is only collected when the
+    comment says `[s]` exactly — `[ns]` is the correct unit here and must not match.
+    """
+    names = set()
+    for line in raw_lines:
+        m = NAMED_DECL_RE.match(line)
+        if not m:
+            continue
+        comment = line.split("//", 1)[1] if "//" in line else ""
+        if UNIT_SECONDS_RE.search(comment):
+            names.add(m.group("name"))
+    return names
+
+
+def delay_findings(lines, raw_lines):
+    """`#` delays carrying a seconds-valued quantity instead of `timescale units.
+
+    Under the repo-wide 1ns/1ps, a `#` argument is a count of nanoseconds. A
+    seconds-valued one silently rounds to zero: 1e-9 means 1e-9 ns. This is the
+    bug that sat in the ADC pattern skeleton from its writing until 2026-07-28.
+    """
+    seconds = seconds_valued_names(raw_lines)
+    out = []
+    for idx, line in enumerate(lines):
+        for m in DELAY_ARG_RE.finditer(line):
+            arg = (m.group("paren") or m.group("bare") or "").strip()
+            if not arg:
+                continue
+            try:
+                value = float(arg)
+            except ValueError:
+                if arg in seconds:
+                    out.append((idx + 1, "seconds-to-delay",
+                                f"`#` delay uses '{arg}', declared in seconds — a `#` "
+                                f"argument is a count of `timescale units (ns)"))
+                continue
+            if 0.0 < value < DELAY_MIN_PLAUSIBLE:
+                out.append((idx + 1, "seconds-to-delay",
+                            f"`#` delay of {arg} looks seconds-valued — under "
+                            f"`timescale 1ns/1ps this is {arg} ns and rounds to zero"))
+    return out
+
+
+def param_guard_findings(lines, raw_lines, module_name: str):
+    """generic_* parameters that are neither range-guarded nor pure passthrough.
+
+    Heuristic, and a *warning* for that reason. A `generic_*` module receives its
+    values as overrides, so every parameter it reads in its own equations needs a
+    runtime guard (its bare ANSI header cannot carry `from`). A parameter that
+    only forwards into a sub-module instantiation is exempt — the sub-module
+    guards its own inputs (pitfalls/parameters.md).
+
+    A parameter with no meaningful range at all (a programmed current where any
+    real value is valid, sign included) opts out by saying `unbounded` in its
+    declaration comment. That keeps the intent in the model rather than leaving a
+    warning to be scrolled past forever, which is how a warning stops being read.
+    """
+    if not module_name.startswith(GENERIC_PREFIX):
+        return []
+    guarded, passthrough, declared = set(), set(), []
+    for a, b in block_regions(lines, INITIAL_START_RE):
+        for line in lines[a:b + 1]:
+            for word in re.findall(r"[A-Za-z_]\w*", line):
+                guarded.add(word)
+    for line in lines:
+        for m in INSTANCE_OVERRIDE_RE.finditer(line):
+            passthrough.add(m.group("name"))
+    for idx, line in enumerate(lines):
+        m = PARAM_DECL_RE.match(line)
+        if not m:
+            continue
+        comment = raw_lines[idx].split("//", 1)[1] if "//" in raw_lines[idx] else ""
+        if "unbounded" in comment.lower():
+            continue
+        declared.append((idx, m.group("name")))
+    return [(idx + 1, "param-guard",
+             f"parameter '{name}' has no runtime range guard and is not a "
+             f"passthrough override — a generic_* header cannot carry `from`, so "
+             f"the guard is the only bound")
+            for idx, name in declared
+            if name not in guarded and name not in passthrough]
 
 
 def in_models(path: Path) -> bool:
@@ -225,9 +351,23 @@ def lint(path: Path, raw: list[str] | None = None, suppress: frozenset = frozens
             errors.append((module_line + 1, "ports",
                            "direction keyword in the port list — name the ports here "
                            "and declare direction/discipline in the body (LRM-2023 §6.2)"))
+        params = param_port_list(lines, module_line)
+        if params and VALUE_RANGE_RE.search(params):
+            errors.append((module_line + 1, "ansi-value-range",
+                           "`from`/`exclude` inside the #( ... ) parameter list — "
+                           "Symphony rejects it (symphony_deviations.md row 1); "
+                           "range-guard at runtime instead"))
         name = MODULE_RE.match(lines[module_line]).group(1)
         if "modname" not in suppress and name != path.stem:
             errors.append((module_line + 1, "modname", f"module '{name}' != filename stem '{path.stem}'"))
+        if "provenance" not in suppress and in_models(path) and not any(
+                PROVENANCE_RE.match(l) for l in raw[:module_line + 1]):
+            errors.append((1, "provenance",
+                           "no `// Symphony: ...` line in the header — every model "
+                           "states whether it has ever been elaborated"))
+        errors += delay_findings(lines, raw)
+        if "param-guard" not in suppress:
+            warnings += param_guard_findings(lines, raw, name)
 
     regions = block_regions(lines)
 
@@ -300,7 +440,10 @@ def lint_doc(path: Path):
                                "```verilog block declares no module — tag the fence "
                                "```verilog fragment if that is deliberate"))
             continue
-        suppress = frozenset({"modname", "timescale"} if is_fragment else {"modname"})
+        # A fragment is an excerpt: it cannot be judged on what it does not show,
+        # so the whole-module checks are off for it.
+        suppress = frozenset({"modname", "timescale", "param-guard"}
+                             if is_fragment else {"modname"})
         e, w = lint(path, raw=code, suppress=suppress)
         # +1 for the fence line itself: block line n is file line start+1+n.
         errors += [(start + 1 + n, c, m) for n, c, m in e]
@@ -350,16 +493,22 @@ def self_test() -> int:
     """
     expected = {
         "lint_std_discipline.vams": {"std-discipline"},
-        "lint_keyword.vams": {"keyword"},
+        "lint_keyword.vams": {"keyword", "ansi-value-range"},
         "lint_ports.vams": {"ports"},
+        "lint_ansi_range.vams": {"ansi-value-range"},
+        "lint_delay_units.vams": {"seconds-to-delay"},
+        "generic_lint_param_guard.vams": {"param-guard"},
     }
     doc_expected = {
         "lint_doc_fence.md": {"untagged-fragment", "realtime"},
     }
     failures = 0
+    # Codes are compared as errors|warnings: param-guard is deliberately a
+    # warning, and a fixture that could not assert it would leave the rule
+    # untested — which is the whole reason these fixtures exist.
     for name, want in expected.items():
-        errors, _ = lint(TESTDATA / name)
-        got = {code for _, code, _ in errors}
+        errors, warns = lint(TESTDATA / name)
+        got = {code for _, code, _ in errors} | {code for _, code, _ in warns}
         ok = got == want
         failures += not ok
         print(f"  {'PASS' if ok else 'FAIL'} {name}: expected {want}, got {got or '{}'}")

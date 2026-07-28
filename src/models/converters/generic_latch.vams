@@ -95,6 +95,12 @@
 // resolved level). Input thresholds/hysteresis are owned by the A2D connect
 // module at any analog boundary, not here.
 
+//
+// Symphony: not yet elaborated. No simulator has run this file — the repo
+// has no compile step, so "passes every check" means it satisfies the
+// structural and citation rules, NOT that Symphony accepts it. Update this
+// line to `// Symphony: elaborated <YYYY-MM-DD>, <version>` once it has.
+
 `timescale 1ns / 1ps
 `include "disciplines.vams"
 

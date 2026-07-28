@@ -1,0 +1,32 @@
+// Fixture: seconds-valued quantities reaching a `#` delay.
+// Expected findings: {seconds-to-delay} (twice — a literal and a named parameter).
+//
+// Under the repo-wide `timescale 1ns / 1ps a `#` argument is a count of
+// NANOSECONDS. `#(1e-9)` therefore means 1e-9 ns and rounds to zero, and a
+// parameter whose unit comment says [s] is the same mistake with a name on it.
+// `tgood` below is correctly declared in ns and must NOT be flagged.
+
+`timescale 1ns / 1ps
+
+module lint_delay_units #(
+    parameter real tbad  = 1e-9,   // turn-on edge [s]; seconds — wrong unit for `#`
+    parameter real tgood = 1.0     // turn-on edge [ns] (== `timescale unit); correct
+) (
+    clk
+);
+  output clk;
+  reg clk;
+
+  initial begin
+    if (tbad <= 0.0)  $error("tbad out of range");
+    if (tgood <= 0.0) $error("tgood out of range");
+  end
+
+  always begin
+    clk = 1'b1;
+    #(tgood);
+    clk = 1'b0;
+    #(tbad);
+    #(1e-9);
+  end
+endmodule

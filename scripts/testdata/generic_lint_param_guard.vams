@@ -1,0 +1,33 @@
+// Fixture: a generic_* parameter with no runtime range guard.
+// Expected findings: {param-guard} (a warning, on `runguarded` only).
+//
+// A generic_* module cannot carry `from` in its ANSI header (see
+// lint_ansi_range.vams), so the runtime guard is the only bound its parameters
+// get. Three of the four parameters below are legitimately unflagged, and each
+// one covers a different exemption the rule has to respect.
+
+`timescale 1ns / 1ps
+`include "disciplines.vams"
+
+module generic_lint_param_guard #(
+    parameter real guarded    = 1.0,   // guarded in the initial block below
+    parameter real forwarded  = 2.0,   // pure passthrough into a sub-module
+    parameter real freeform   = 3.0,   // unbounded: any real value is valid
+    parameter real runguarded = 4.0    // NOTHING guards this one — the finding
+) (
+    p, n
+);
+  inout p, n;
+  electrical p, n;
+
+  initial begin
+    if (guarded <= 0.0)
+      $error("generic_lint_param_guard %m: guarded=%g out of range", guarded);
+  end
+
+  generic_switch #(.ron(forwarded)) u_sw (.p(p), .n(n), .ctrl(1'b1));
+
+  analog begin
+    I(p, n) <+ V(p, n) * guarded * freeform * runguarded;
+  end
+endmodule

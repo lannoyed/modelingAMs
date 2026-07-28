@@ -93,13 +93,19 @@
 //   - `n` still needs a DC path to ground in the enclosing circuit; `rout`
 //     ties p to n, not to any global reference.
 
+//
+// Symphony: not yet elaborated. No simulator has run this file — the repo
+// has no compile step, so "passes every check" means it satisfies the
+// structural and citation rules, NOT that Symphony accepts it. Update this
+// line to `// Symphony: elaborated <YYYY-MM-DD>, <version>` once it has.
+
 `timescale 1ns / 1ps
 
 `include "disciplines.vams"
 `include "constants.vams"
 
 module generic_vlim_isource #(
-    parameter real iset        = 1e-3,   // programmed output current [A], out of p; negative sinks
+    parameter real iset        = 1e-3,   // programmed output current [A], out of p; negative sinks. unbounded: any real is valid
     parameter real vlim_hi     = 3.0,    // upper compliance limit on V(p,n) [V]; must be > vlim_lo
     parameter real vlim_lo     = -3.0,   // lower compliance limit on V(p,n) [V]; must be < vlim_hi
     parameter real rout        = 1e6,    // Norton output resistance in the constant-current region [Ohm]; must be > 0
