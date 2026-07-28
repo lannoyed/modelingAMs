@@ -38,7 +38,7 @@ from lrm_lib import CITATION_RE, Lrm, contains, contains_code, quote_fragments
 REPO = Path(__file__).resolve().parent.parent
 TESTDATA = Path(__file__).resolve().parent / "testdata"
 
-SCAN_GLOBS = ("CLAUDE.md", "README.md", "docs/**/*.md",
+SCAN_GLOBS = ("CLAUDE.md", "README.md", "docs/**/*.md", "stimuli/**/*.md",
               "src/**/*.vams", ".claude/skills/**/*.md")
 # CHANGELOG.md is history, not a live claim (see module docstring). docs/lrm/ is
 # the ground truth itself — checking it against itself proves nothing.

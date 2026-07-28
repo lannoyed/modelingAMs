@@ -44,7 +44,10 @@ corners, and what each is meant to expose.
 
 6. **Bad-parameter override** — instantiate with `tnov <= 0`. Exposes: the
    `initial` guard's `$error` fires at `t = 0` with the offending value and
-   instance path (`%m`) and halts the run.
+   instance path (`%m`). The run **continues** — `$error` prints, only `$fatal`
+   terminates (LRM-2023 §9.7.3) — so expect both the message and a generator
+   running with a zero/negative dead time. Watch what the phases do after it:
+   that is the behavior the guard is warning about.
 
 ## Corners / parameter settings to exercise
 

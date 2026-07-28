@@ -12,7 +12,13 @@ Three composed layers:
 3. **Electrical front-end** — output impedance, bandwidth pole, noise.
 
 ## Vetted skeleton — generic linear-ish sensor
+Live reference: no sensor is shipped in `src/models/` yet, and this is the only
+pattern using a **signal-flow** discipline (`voltage` on `phys`) — the physical
+stimulus carries a potential and draws no current, which is the point: a
+temperature or pressure input must not load its source.
+
 ```verilog
+`timescale 1ns / 1ps
 `include "disciplines.vams"
 `include "constants.vams"
 

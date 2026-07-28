@@ -77,18 +77,29 @@
 // it never spuriously sets/resets. The failure mode is "remember", the safest
 // one for a memory element.
 //
-// Range guards: sub-module (meant to be instantiated with per-instance
-// overrides, e.g. by a flip-flop model), so the ANSI header stays bare -- no
-// `from`/`exclude` -- to keep those overrides binding reliably at Symphony
-// elaboration (see pitfalls/parameters.md's `_top`-vs-sub-module convention).
-// The integer-choice parameters are validated at runtime in a plain `initial`
-// block; `$error` on a bad override halts with a clear diagnostic.
+// Range guards: this module is `generic_*` -- its values arrive as overrides
+// from an instantiating model (e.g. a flip-flop), never from a SPICE netlist,
+// which is what decides the parameter strategy. Bare ANSI header, no
+// `from`/`exclude` (Symphony rejects a `value_range` inside `#( ... )`,
+// symphony_deviations.md row 1), with the integer-choice parameters validated
+// at runtime in a plain `initial` block. See pitfalls/parameters.md's
+// `generic_*`-vs-not convention. `$error` on a bad override PRINTS and the run
+// continues -- LRM-2023 9.7.3 makes it a run-time error; only `$fatal`
+// terminates. Print-and-continue is the intent, so an out-of-range `sr11`
+// still reaches the `case` below, where no branch matches and the outputs
+// hold: a defined, visible failure rather than a halted run.
 //
 // Limitations: ideal, zero-delay behavioral macromodel. No propagation delay,
 // no setup/hold or metastability, and the S=R=1->0,0 deassertion race is NOT
 // modeled (outputs hold their illegal-state value instead of racing to a
 // resolved level). Input thresholds/hysteresis are owned by the A2D connect
 // module at any analog boundary, not here.
+
+//
+// Symphony: not yet elaborated. No simulator has run this file — the repo
+// has no compile step, so "passes every check" means it satisfies the
+// structural and citation rules, NOT that Symphony accepts it. Update this
+// line to `// Symphony: elaborated <YYYY-MM-DD>, <version>` once it has.
 
 `timescale 1ns / 1ps
 `include "disciplines.vams"
@@ -97,9 +108,10 @@ module generic_latch #(
     parameter integer sr11  = 2,   // illegal S=R=1 policy (see table); 2 = both-low (NOR)
     parameter integer qinit = 0    // power-up state: 0 -> reset (Q low), else set (Q high)
 ) (
-    input  wire s, r,
-    output wire q, qn
+    s, r, q, qn
 );
+  input  wire s, r;
+  output wire q, qn;
 
   // Two independent output regs, not `qn = ~q`: the NOR/NAND illegal states
   // (sr11 2/3) are non-complementary, so both outputs must be first-class.

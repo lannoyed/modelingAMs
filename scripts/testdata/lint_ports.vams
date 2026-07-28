@@ -1,0 +1,23 @@
+// Fixture: ANSI port list. Expected findings: {ports}.
+//
+// Ports carry their direction (and here their discipline) in the module's port
+// list, and `electrical p, n;` below then declares them a second time — the
+// shape LRM-2023 §6.2 rules out and this repo converted away from on
+// 2026-07-28. The ANSI *parameter* list is deliberately present too: it must
+// NOT trigger the rule, since this repo keeps ANSI parameters.
+
+`timescale 1ns / 1ps
+`include "disciplines.vams"
+
+module lint_ports #(
+    parameter real ron = 50e-3
+) (
+    inout p, n,
+    input wire ctrl
+);
+  electrical p, n;
+
+  analog begin
+    I(p, n) <+ V(p, n) / ron;
+  end
+endmodule

@@ -1,11 +1,19 @@
 // Fixture: identifiers colliding with Annex B reserved keywords.
-// Expected: keyword (twice — `from` and `inf`).
+// Expected findings: {keyword, ansi-value-range}.
+//
+// `keyword` fires twice, on `from` and on `inf`. `ansi-value-range` comes along
+// for the ride and is kept deliberately: that rule looks for the word `from`
+// inside a #( ... ) list, and here the word is an identifier rather than a value
+// range. The overlap can only happen in code that is already invalid — `from` is
+// reserved, so nothing legal can be named it — and the pair of findings is more
+// informative than either alone.
 `timescale 1ns / 1ps
 
 module lint_keyword #(
     parameter real from = 1.0
 ) (
-    inout p, n
+    p, n
 );
+    inout p, n;
     real inf;
 endmodule

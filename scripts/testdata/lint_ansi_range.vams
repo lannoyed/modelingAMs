@@ -1,0 +1,28 @@
+// Fixture: `from` inside the #( ... ) parameter port list.
+// Expected findings: {ansi-value-range}.
+//
+// LRM-legal — the grammar attaches value_range to param_assignment regardless of
+// position — but Symphony rejects it in this position, with a reproduced error
+// (symphony_deviations.md row 1). This rule encodes the deviation so the failure
+// is caught at lint time rather than at elaboration, which is where it was found
+// the first time and cost three rounds of over-corrected pitfall entries.
+
+`timescale 1ns / 1ps
+`include "disciplines.vams"
+
+module lint_ansi_range #(
+    parameter real ron = 50e-3 from (0:inf)
+) (
+    p, n
+);
+  inout p, n;
+  electrical p, n;
+
+  initial begin
+    if (ron <= 0.0) $error("ron out of range");
+  end
+
+  analog begin
+    I(p, n) <+ V(p, n) / ron;
+  end
+endmodule

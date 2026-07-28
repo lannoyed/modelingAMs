@@ -61,17 +61,27 @@
 // Disable takes effect at the end of the current period (the `#` delays are
 // blocking); the idle state is always a clean low, never a truncated pulse.
 //
-// Range guards: reusable sub-module (instantiated with per-instance overrides
-// by a clock-tree top block), so the ANSI header stays bare -- no `from`/
-// `exclude` -- to keep overrides binding reliably at Symphony elaboration (see
-// pitfalls/parameters.md, `_top`-vs-sub-module convention). Ranges are checked
-// at runtime in a plain `initial` block (Verilog allows any number of them),
-// kept separate from the timing `always`: `$error` at t=0 on an out-of-range
-// override halts the run with the offending value and instance path.
+// Range guards: this module is `generic_*` -- its values arrive as overrides
+// from an instantiating model (a clock-tree top block), never from a SPICE
+// netlist, which is what decides the parameter strategy. Bare ANSI header, no
+// `from`/`exclude` (Symphony rejects a `value_range` inside `#( ... )`,
+// symphony_deviations.md row 1), ranges checked at runtime in a plain
+// `initial` block (Verilog allows any number of them), kept separate from the
+// timing `always`. See pitfalls/parameters.md's `generic_*`-vs-not convention.
+// `$error` at t=0 PRINTS the offending value and instance path and the run
+// continues -- LRM-2023 9.7.3 makes it a run-time error; only `$fatal`
+// terminates. The guard is a diagnostic, not a shield: `thigh`/`tlow` below are
+// localparams, already evaluated at elaboration before it prints.
 //
 // Limitations: ideal edges (zero rise/fall in the digital domain -- the
 // consumer shapes them), no jitter, no phase noise, no startup ramp. A
 // behavioural timing source, not a physical oscillator model.
+
+//
+// Symphony: not yet elaborated. No simulator has run this file — the repo
+// has no compile step, so "passes every check" means it satisfies the
+// structural and citation rules, NOT that Symphony accepts it. Update this
+// line to `// Symphony: elaborated <YYYY-MM-DD>, <version>` once it has.
 
 `timescale 1ns / 1ps
 `include "disciplines.vams"
@@ -81,9 +91,10 @@ module generic_clkgen #(
     parameter real tperiod = 1000.0,  // clock period [ns] (== `timescale unit); must be > 0
     parameter real duty    = 0.5      // high-time fraction [-]; must be in (0:1)
 ) (
-    input  en,                        // enable (digital wire): 1 = run, else park low
-    output clk                        // clock out (digital); driven procedurally
+    en, clk
 );
+    input  en;                        // enable (digital wire): 1 = run, else park low
+    output clk;                       // clock out (digital); driven procedurally
     wire en;
     reg  clk;
 

@@ -5,7 +5,7 @@ description: Use when defining a modeling strategy, implementing a Verilog-AMS (
   targeting Siemens Questa ADMS / Symphony. Triggers on Verilog-AMS, AMS model,
   electrical discipline, `<+` contributions, connectrules, transition/slew/laplace,
   disciplines.vams, or any request to model an analog or mixed-signal block.
-version: 2.3
+version: 2.4
 ---
 
 # Verilog-AMS Modeling (Siemens Symphony)
@@ -19,17 +19,25 @@ No testbenches, no driver modules, no analysis setups, no verification. See CLAU
 2. Identify the block class -> read the matching file in `patterns/`.
 3. Skim `pitfalls/` for anything relevant (always check `convergence.md`,
    `connect_rules.md`, and `parameters.md`), plus `symphony_deviations.md` if
-   the model uses parameters ranges or more than one procedural block.
+   the model uses parameter ranges or more than one procedural block. Read the
+   rule files, **not** the `*.history.md` files beside them — those are a design
+   record, and following a superseded entry out of one is how four model headers
+   ended up citing a convention that had been retired for weeks.
 4. **Grammar-first trigger.** If the model uses a construct that appears
    nowhere in `src/models/` or `patterns/`, check `references/grammar_bnf.txt`
    before emitting it. "Not in a vetted skeleton" is an objective test;
    "when uncertain" is not, and uncertainty is exactly the signal that fails
    quietly.
-5. Produce STRATEGY, IMPLEMENTATION, STIMULI.
+5. Produce STRATEGY (`docs/models/<block>.md`), IMPLEMENTATION
+   (`src/models/<class>/<block>.vams`), STIMULI (`stimuli/<block>.md`). All three
+   are files, and `scripts/check_artifacts.py` fails if any is missing — the
+   strategy note was the stage that used to evaporate into the chat transcript.
 6. Check what you emitted and fix every error before presenting:
    - `python3 scripts/vams_lint.py <file>.vams` — structural rules
    - `python3 scripts/lrm_cite_check.py <file>.vams` — every LRM citation and
      quote you wrote actually says that, in that clause
+   - `python3 scripts/vams_lint.py --docs` — if you touched a skeleton in this
+     skill, the same structural rules apply to it
    - `sh scripts/check_all.sh` before handing the work over — there is no CI,
      so this is the whole enforcement story
 7. Emit a SKILL-UPDATE candidate (protocol below).
@@ -99,12 +107,23 @@ hypothesis and does not justify a code change.** Read it before working around
 anything that "should" be legal.
 
 ## Known pitfalls (`pitfalls/`)
+Each file states **the current rule only**. Its dated entries — corrections,
+reversals, reproduced Symphony errors — live beside it in `<topic>.history.md`.
+Read a rule file to follow a rule; read its history only when *reconsidering*
+one, which is when that cost is worth paying.
+
 - `convergence.md`  — discontinuity smoothing, abstol, timestep control
 - `connect_rules.md`— Symphony CM insertion, discipline resolution, interop
 - `units.md`        — dimensional balance in `<+` contributions
-- `parameters.md`   — ANSI-style parameter headers, `localparam` for derived
-  constants, the `<MODULE_NAME>_PARAM.vams` convention, and why `from`/
-  `exclude` belongs in a runtime guard, not the ANSI header, on Symphony
+- `parameters.md`   — the `generic_*`-vs-not axis that picks a parameter
+  strategy, ANSI parameter headers vs. `<BLOCK>_PARAM.vams`, declaration order,
+  `localparam` for derived constants, the forceable-parameter form, and why
+  `from`/`exclude` belongs in a runtime guard rather than a `#( ... )` list
+
+Rule files carry a soft 250-line cap (`vams_lint.py --docs`, `rule-file-length`).
+`parameters.md` hit 486 before the split, roughly 60% of it superseded guidance a
+reader had to sequence by date to discount — the warning exists to make the next
+one visible while it is still fixable.
 
 ## SKILL-UPDATE protocol (the self-upgrade loop)
 End every model with exactly one line:
@@ -118,6 +137,21 @@ When the user accepts it:
 4. If the delta states an LRM rule, it must include the verbatim quote and
    clause/revision (quote-or-grep rule above); if it is mechanically
    checkable, also propose the check for `scripts/vams_lint.py`.
+5. **Sweep the supersession.** A rule does not live in one file. If the delta
+   retires a rule, grep the whole repo for the retired wording and update every
+   site, then list the files touched on a `SUPERSEDES:` line in the CHANGELOG
+   entry. Check these three explicitly, because the 2026-07-28 round missed all
+   of them:
+   - `CLAUDE.md` — it is in context on *every* turn, so a stale rule here
+     outranks the corrected one in a pitfall file that is only read at step 3.
+   - `README.md` — the repo's outward-facing statement of the same rules.
+   - `src/models/**` **header docstrings** — model headers paraphrase the rules
+     they follow, and `lrm_cite_check.py` cannot see paraphrase. Four headers
+     were still citing the retired `_top`-vs-sub-module convention, and four
+     still claimed `$error` halts the run, weeks after both were corrected.
+6. **Record what the delta leaves undone** in `docs/BACKLOG.md`, not in a
+   sentence at the bottom of a changelog entry. That is where the port-style
+   conversion sat, unfound, until it was swept up by a later audit.
 
 Each conversation compounds: models start from vetted skeletons that grow richer over
 time instead of a blank page.
