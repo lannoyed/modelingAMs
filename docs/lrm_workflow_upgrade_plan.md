@@ -136,8 +136,9 @@ hits **already formatted as a paste-ready citation** — clause number, printed
 page, and the surrounding lines:
 
 ```
-LRM-2023 §4.5.3 (p. 84) — docs/lrm/05_4_expressions.txt:1180
-> The transition filter is used to smooth out piecewise constant waveforms...
+LRM-2023 §4.5.8 (p. 72) — docs/lrm/05_4_expressions.txt:1443
+> transition() smooths out piecewise constant waveforms. The transition
+> filter is used to imitate transitions and delays on digital signals
 ```
 
 The formatting is the point, not a nicety: if producing a correct citation costs
