@@ -2,6 +2,7 @@
 """Deterministic structural lint for the repo's Verilog-AMS models.
 
     python3 scripts/vams_lint.py [file.vams ...]      (default: all of src/models)
+    python3 scripts/vams_lint.py --docs [file.md ...] (default: the skill + CLAUDE.md)
 
 This is not a parser — it is a line-scanner encoding the structural rules from
 CLAUDE.md and .claude/skills/verilog-ams/pitfalls/ that a behavioral model must
@@ -20,7 +21,18 @@ Checks (E = error, W = warning):
   E std-discipline redeclares a nature/discipline the standard defines (Annex D)
   W no-analog     file uses electrical/branch quantities but has no analog block
 
-The last two are derived from the LRM's own annexes rather than typed from
+`--docs` mode runs the same checks over the ```verilog blocks embedded in
+`.claude/skills/**/*.md` and CLAUDE.md. Those blocks are the skeletons every new
+model is copied from, so they are exactly the code that must not be wrong — and
+until 2026-07-28 they were the only Verilog in the repo nothing checked. Two
+checks are suppressed there because they cannot apply: `modname` (a fence has no
+filename) and, for excerpts, `timescale`. An excerpt declares itself by tagging
+the fence ```verilog fragment; a fence with neither a `module` nor that tag is
+itself an error (`untagged-fragment`), so the tag cannot be forgotten quietly.
+A fence that *does* declare a module keeps the `timescale` check: a skeleton a
+reader will copy whole should carry the line this repo requires.
+
+The annex-derived checks are derived from the LRM's own annexes rather than typed from
 memory — see scripts/lrm_annex_data.py and scripts/data/. Both are regression
 guards: neither catches anything on the tree today, which is the intent. The
 `std-discipline` rule exists because the repo *did* carry a local redeclaration
@@ -56,6 +68,12 @@ DECL_NAME_RE = re.compile(
 MODULE_RE = re.compile(r"^\s*module\s+([A-Za-z_]\w*)")
 ANALOG_START_RE = re.compile(r"^\s*analog\b(?!\s+function)")
 QUANTITY_RE = re.compile(r"\b[VI]\s*\(")
+
+# --docs mode: Verilog embedded in Markdown.
+DOC_GLOBS = (".claude/skills/**/*.md", "CLAUDE.md")
+FENCE_OPEN_RE = re.compile(r"^\s*```verilog\b(?P<tag>[^`]*)$")
+FENCE_CLOSE_RE = re.compile(r"^\s*```\s*$")
+FRAGMENT_TAG = "fragment"
 
 
 def load_data(name: str) -> list[str]:
@@ -137,19 +155,26 @@ def analog_regions(lines):
     return regions
 
 
-def lint(path: Path):
+def lint(path: Path, raw: list[str] | None = None, suppress: frozenset = frozenset()):
+    """Lint `raw` (default: the file at `path`), skipping any check named in `suppress`.
+
+    `raw` lets --docs mode reuse every check on a Markdown-embedded snippet;
+    `suppress` covers the checks a snippet cannot satisfy (see module docstring).
+    """
     errors, warnings = [], []
-    raw = path.read_text().splitlines()
+    if raw is None:
+        raw = path.read_text().splitlines()
     lines = strip_comments(raw)
 
     module_line = next((i for i, l in enumerate(lines) if MODULE_RE.match(l)), None)
     if module_line is not None:
         # `timescale must precede the module (header comments before it are fine);
         # include files without a module (e.g. *_PARAM.vams) carry no timescale.
-        if not any(TIMESCALE_RE.search(l) for l in lines[: module_line + 1]):
+        if "timescale" not in suppress and not any(
+                TIMESCALE_RE.search(l) for l in lines[: module_line + 1]):
             errors.append((1, "timescale", "no `timescale 1ns / 1ps before module declaration"))
         name = MODULE_RE.match(lines[module_line]).group(1)
-        if name != path.stem:
+        if "modname" not in suppress and name != path.stem:
             errors.append((module_line + 1, "modname", f"module '{name}' != filename stem '{path.stem}'"))
 
     regions = analog_regions(lines)
@@ -183,6 +208,49 @@ def lint(path: Path):
     return errors, warnings
 
 
+def fenced_verilog(path: Path):
+    """Yield (fence_line_index, tag, code_lines) per ```verilog block in a .md file."""
+    lines = path.read_text().splitlines()
+    i = 0
+    while i < len(lines):
+        m = FENCE_OPEN_RE.match(lines[i])
+        if not m:
+            i += 1
+            continue
+        j = i + 1
+        while j < len(lines) and not FENCE_CLOSE_RE.match(lines[j]):
+            j += 1
+        yield i, m.group("tag").strip(), lines[i + 1: j]
+        i = j + 1
+
+
+def lint_doc(path: Path):
+    """Lint every ```verilog block in a Markdown file, reporting real .md line numbers."""
+    errors, warnings = [], []
+    for start, tag, code in fenced_verilog(path):
+        is_fragment = tag == FRAGMENT_TAG
+        has_module = any(MODULE_RE.match(l) for l in strip_comments(code))
+        if not has_module:
+            if not is_fragment:
+                errors.append((start + 1, "untagged-fragment",
+                               "```verilog block declares no module — tag the fence "
+                               "```verilog fragment if that is deliberate"))
+            continue
+        suppress = frozenset({"modname", "timescale"} if is_fragment else {"modname"})
+        e, w = lint(path, raw=code, suppress=suppress)
+        # +1 for the fence line itself: block line n is file line start+1+n.
+        errors += [(start + 1 + n, c, m) for n, c, m in e]
+        warnings += [(start + 1 + n, c, m) for n, c, m in w]
+    return errors, warnings
+
+
+def doc_targets() -> list[Path]:
+    out: list[Path] = []
+    for pattern in DOC_GLOBS:
+        out += sorted(REPO.glob(pattern))
+    return out
+
+
 def rel(path: Path) -> str:
     """Repo-relative where possible; a path outside the repo prints as-is."""
     try:
@@ -201,6 +269,9 @@ def self_test() -> int:
         "lint_std_discipline.vams": {"std-discipline"},
         "lint_keyword.vams": {"keyword"},
     }
+    doc_expected = {
+        "lint_doc_fence.md": {"untagged-fragment", "realtime"},
+    }
     failures = 0
     for name, want in expected.items():
         errors, _ = lint(TESTDATA / name)
@@ -208,24 +279,36 @@ def self_test() -> int:
         ok = got == want
         failures += not ok
         print(f"  {'PASS' if ok else 'FAIL'} {name}: expected {want}, got {got or '{}'}")
-    print(f"vams_lint self-test: {len(expected)} fixture(s), {failures} failure(s)")
+    for name, want in doc_expected.items():
+        errors, _ = lint_doc(TESTDATA / name)
+        got = {code for _, code, _ in errors}
+        ok = got == want
+        failures += not ok
+        print(f"  {'PASS' if ok else 'FAIL'} {name}: expected {want}, got {got or '{}'}")
+    total = len(expected) + len(doc_expected)
+    print(f"vams_lint self-test: {total} fixture(s), {failures} failure(s)")
     return failures
 
 
 def main() -> int:
     if "--self-test" in sys.argv:
         return min(self_test(), 255)
+    docs_mode = "--docs" in sys.argv
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    targets = [Path(a) for a in args] or sorted((REPO / "src" / "models").rglob("*.vams"))
+    if docs_mode:
+        targets = [Path(a) for a in args] or doc_targets()
+    else:
+        targets = [Path(a) for a in args] or sorted((REPO / "src" / "models").rglob("*.vams"))
     total_errors = 0
     for f in targets:
-        errors, warnings = lint(f)
+        errors, warnings = lint_doc(f) if docs_mode else lint(f)
         total_errors += len(errors)
         for n, code, msg in errors:
             print(f"{rel(f)}:{n}: error [{code}] {msg}")
         for n, code, msg in warnings:
             print(f"{rel(f)}:{n}: warning [{code}] {msg}")
-    print(f"vams_lint: {len(targets)} file(s), {total_errors} error(s)")
+    scope = "doc file(s)" if docs_mode else "file(s)"
+    print(f"vams_lint: {len(targets)} {scope}, {total_errors} error(s)")
     return min(total_errors, 255)
 
 

@@ -39,11 +39,11 @@ model is fine as documentation (`sc_tripler_top` still carries it); just never
 read a strategy out of it. Only the `generic_` prefix does that.
 
 ### Non-`generic_*` (SPICE-facing): `_PARAM.vams`, `;`-terminated, in the body
-```verilog
+```verilog fragment
 // MY_MODEL_PARAM.vams — one complete declaration per line, each `;`-terminated
 parameter real ron = 50e-3 from (0:inf);
 ```
-```verilog
+```verilog fragment
 // MY_MODEL.vams
 module MY_MODEL (
     p, n
@@ -81,7 +81,7 @@ endmodule
   not parse either way.
 
 ### `generic_*`, plain form: ANSI header, no `from`, runtime guard
-```verilog
+```verilog fragment
 module generic_foo #(
     parameter real ron = 50e-3    // comma-separated, no `;` inside #( ... )
 )(
@@ -103,7 +103,7 @@ endmodule
 A parameter is fixed at elaboration; nothing can move it mid-simulation. When a
 value has to sweep or step within a single run, split it into a parameter that
 carries the default and a variable that carries the live value:
-```verilog
+```verilog fragment
 module generic_foo (
     p, n
 );
@@ -120,7 +120,7 @@ module generic_foo (
 endmodule
 ```
 and drive it hierarchically from whatever module owns the experiment:
-```verilog
+```verilog fragment
 module MY_TOP ();
   electrical p, n;
 
@@ -168,11 +168,11 @@ behind the model's back.
 Compute derived, parameter-only constants (a conductance `1/ron`, a corner
 frequency from other parameters) as `localparam`, not as a `real` variable
 recomputed inside `analog` every evaluation:
-```verilog
+```verilog fragment
 localparam real gon = 1.0 / ron;   // once, at elaboration
 ```
 not
-```verilog
+```verilog fragment
 analog begin
   gon = 1.0 / ron;                // recomputed every timestep for nothing
 ```
@@ -299,7 +299,7 @@ out-of-range override to the module's own default (`(x > 0.0) ? x :
 x_default`) and reported it with `$display`, so the sim kept running on a
 substituted value. Simpler and more honest: `$error` at `@(initial_step)` on
 the raw parameter, no clamp, no substituted default:
-```verilog
+```verilog fragment
 if (tfall <= 0.0)
   $error("generic_switch %m: tfall=%g out of range (0:inf)", tfall);
 ```
@@ -335,7 +335,7 @@ guard's own syntax. A plain digital `initial` block has no such
 restriction — Verilog allows any number of them — and `$error`/parameter
 reads work identically there since parameters are elaboration-time constants
 regardless of domain:
-```verilog
+```verilog fragment
 initial begin
   if (tfall <= 0.0)
     $error("generic_switch %m: tfall=%g out of range (0:inf)", tfall);
