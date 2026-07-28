@@ -19,7 +19,10 @@ No testbenches, no driver modules, no analysis setups, no verification. See CLAU
 2. Identify the block class -> read the matching file in `patterns/`.
 3. Skim `pitfalls/` for anything relevant (always check `convergence.md`,
    `connect_rules.md`, and `parameters.md`), plus `symphony_deviations.md` if
-   the model uses parameters ranges or more than one procedural block.
+   the model uses parameter ranges or more than one procedural block. Read the
+   rule files, **not** the `*.history.md` files beside them — those are a design
+   record, and following a superseded entry out of one is how four model headers
+   ended up citing a convention that had been retired for weeks.
 4. **Grammar-first trigger.** If the model uses a construct that appears
    nowhere in `src/models/` or `patterns/`, check `references/grammar_bnf.txt`
    before emitting it. "Not in a vetted skeleton" is an objective test;
@@ -99,12 +102,23 @@ hypothesis and does not justify a code change.** Read it before working around
 anything that "should" be legal.
 
 ## Known pitfalls (`pitfalls/`)
+Each file states **the current rule only**. Its dated entries — corrections,
+reversals, reproduced Symphony errors — live beside it in `<topic>.history.md`.
+Read a rule file to follow a rule; read its history only when *reconsidering*
+one, which is when that cost is worth paying.
+
 - `convergence.md`  — discontinuity smoothing, abstol, timestep control
 - `connect_rules.md`— Symphony CM insertion, discipline resolution, interop
 - `units.md`        — dimensional balance in `<+` contributions
-- `parameters.md`   — ANSI-style parameter headers, `localparam` for derived
-  constants, the `<MODULE_NAME>_PARAM.vams` convention, and why `from`/
-  `exclude` belongs in a runtime guard, not the ANSI header, on Symphony
+- `parameters.md`   — the `generic_*`-vs-not axis that picks a parameter
+  strategy, ANSI parameter headers vs. `<BLOCK>_PARAM.vams`, declaration order,
+  `localparam` for derived constants, the forceable-parameter form, and why
+  `from`/`exclude` belongs in a runtime guard rather than a `#( ... )` list
+
+Rule files carry a soft 250-line cap (`vams_lint.py --docs`, `rule-file-length`).
+`parameters.md` hit 486 before the split, roughly 60% of it superseded guidance a
+reader had to sequence by date to discount — the warning exists to make the next
+one visible while it is still fixable.
 
 ## SKILL-UPDATE protocol (the self-upgrade loop)
 End every model with exactly one line:

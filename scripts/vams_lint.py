@@ -81,6 +81,8 @@ DOC_GLOBS = (".claude/skills/**/*.md", "CLAUDE.md")
 FENCE_OPEN_RE = re.compile(r"^\s*```verilog\b(?P<tag>[^`]*)$")
 FENCE_CLOSE_RE = re.compile(r"^\s*```\s*$")
 FRAGMENT_TAG = "fragment"
+RULE_DIRS = ("pitfalls", "patterns")
+RULE_FILE_MAX_LINES = 250
 
 
 def load_data(name: str) -> list[str]:
@@ -287,6 +289,8 @@ def fenced_verilog(path: Path):
 def lint_doc(path: Path):
     """Lint every ```verilog block in a Markdown file, reporting real .md line numbers."""
     errors, warnings = [], []
+    if path.parent.name in RULE_DIRS:
+        warnings += lint_rule_file(path)
     for start, tag, code in fenced_verilog(path):
         is_fragment = tag == FRAGMENT_TAG
         has_module = any(MODULE_RE.match(l) for l in strip_comments(code))
@@ -302,6 +306,25 @@ def lint_doc(path: Path):
         errors += [(start + 1 + n, c, m) for n, c, m in e]
         warnings += [(start + 1 + n, c, m) for n, c, m in w]
     return errors, warnings
+
+
+def lint_rule_file(path: Path):
+    """Warn when a pitfall/pattern rule file outgrows what an agent will read.
+
+    Advisory by design — it cannot judge whether the length is earned. What it
+    can do is make the *next* 486-line file visible while it is still 250, which
+    is the length pitfalls/parameters.md reached before roughly 60% of it was
+    superseded guidance a reader had to sequence chronologically to discount.
+    Dated history belongs in <topic>.history.md, which is exempt.
+    """
+    if path.name.endswith(".history.md"):
+        return []
+    n = len(path.read_text().splitlines())
+    if n > RULE_FILE_MAX_LINES:
+        return [(1, "rule-file-length",
+                 f"{n} lines (soft cap {RULE_FILE_MAX_LINES}) — move dated entries to "
+                 f"{path.stem}.history.md, or say why the rule needs this much room")]
+    return []
 
 
 def doc_targets() -> list[Path]:
