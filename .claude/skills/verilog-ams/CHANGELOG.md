@@ -3,6 +3,37 @@
 Each accepted SKILL-UPDATE lands here, newest first.
 Format: `## YYYY-MM-DD — [ADD/REVISE] target — summary`
 
+## 2026-07-28 — REVISE SKILL.md, docs/lrm/ — LRM ground truth populated (VAMS-2023)
+The pending piece of the 2026-07-20 entry below is done. The maintainer committed
+`VAMS-LRM-2023.pdf` (Accellera Std VAMS-2023, Feb 14 2024, 442 pp.) at the repo
+root, so no download is needed; `scripts/lrm_convert.py` ran against it and
+`docs/lrm/` now holds 22 verbatim per-clause text files (~1.3 MB) plus a
+bookmark-generated `INDEX.md`, and `references/grammar_bnf.txt` holds Annex A
+(formal syntax) verbatim. Converter changes: default PDF path is the repo root
+(docs/ kept as fallback), and `INDEX.md` no longer lists the next clause's
+subsections under the previous file — the one-page text overlap between clause
+files stays (a clause can end on the next clause's heading page), but the page
+map is now clean. SKILL.md's "treat LRM recall as unverified until populated"
+caveat is removed: grep is now always available, so quote-or-grep is
+unconditional. Reminder carried into `docs/lrm/README.md`: cite as
+"LRM-2023 §x.y" — numbering moved from the 2.4 (2014) revision the older repo
+docs reference — and INDEX.md page numbers are PDF pages, 13 ahead of the LRM's
+printed page numbers. SKILL.md v2.2.
+
+## 2026-07-20 — REVISE SKILL.md — LRM ground truth: quote-or-grep + structural lint
+Anti-hallucination infrastructure. `scripts/lrm_convert.py` converts the LRM PDF
+verbatim (no LLM) into greppable per-clause text under `docs/lrm/` + generated
+`INDEX.md`, and extracts the formal-syntax BNF annex to
+`references/grammar_bnf.txt` (pending PDF: accellera.org blocked by session
+network policy — see docs/lrm/README.md). New SKILL.md rules: (1) quote-or-grep —
+never assert an LRM rule from memory, grep `docs/lrm/` or cite a skill rule
+carrying a verbatim quote + clause/revision; (2) run `scripts/vams_lint.py` on
+every emitted module (checks: timescale-before-module, $realtime-in-analog,
+`<+`-outside-analog, `#`-in-analog, discipline-outside-disciplines.vams,
+module-name==stem); (3) accepted SKILL-UPDATE deltas stating LRM rules must
+carry the quote and, when mechanical, a lint check. First lint run flagged 3
+pre-existing models missing `` `timescale`` (not fixed here). SKILL.md v2.1.
+
 ## 2026-07-06 — ADD convergence.md (+ CLAUDE.md ground rule) — digital clocks & repo-wide timescale
 First purely-digital blocks (`generic_clkgen`, `generic_sr_nonoverlap`): generate
 clock/phases in the event-driven digital kernel (one analog breakpoint per edge, not

@@ -1,0 +1,669 @@
+                                           Accellera Std VAMS-2023
+             Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+1. Verilog-AMS introduction
+
+1.1 Overview
+
+This Verilog-AMS Hardware Description Language (HDL) language reference manual defines a behavioral
+language for analog and mixed-signal systems. Verilog-AMS HDL is derived from IEEE Std 1364-2005
+Verilog HDL (referred to as IEEE Std 1364 Verilog from this point forward). This document is intended to
+cover the definition and semantics of Verilog-AMS HDL as proposed by Accellera.
+
+Verilog-AMS HDL consists of the complete IEEE Std 1364 Verilog specification, an analog equivalent for
+describing analog systems (also referred to as Verilog-A as described in Annex C), and extensions to both
+for specifying the full Verilog-AMS HDL.
+
+Verilog-AMS HDL lets designers of analog and mixed-signal systems and integrated circuits create and use
+modules which encapsulate high-level behavioral descriptions as well as structural descriptions of systems
+and components. The behavior of each module can be described mathematically in terms of its ports and
+external parameters applied to the module. The structure of each component can be described in terms of
+interconnected sub-components. These descriptions can be used in many disciplines such as electrical,
+mechanical, fluid dynamics, and thermodynamics.
+
+For continuous systems, Verilog-AMS HDL is defined to be applicable to both electrical and non-electrical
+systems description. It supports conservative and signal-flow descriptions by using the concepts of nets,
+nodes, branches, and ports as terminology for these descriptions. The solution of analog behaviors which
+obey the laws of conservation fall within the generalized form of Kirchhoff’s Potential and Flow Laws (KPL
+and KFL). Both of these are defined in terms of the quantities (e.g., voltage and current) associated with the
+analog behaviors.
+
+Verilog-AMS HDL can also be used to describe discrete (digital) systems (per IEEE Std 1364 Verilog) and
+mixed-signal systems using both discrete and continuous descriptions as defined in this LRM.
+
+
+1.2 Mixed-signal language features
+
+Verilog-AMS HDL extends the features of the digital modeling language (IEEE Std 1364 Verilog) to pro-
+vide a single unified language with both analog and digital semantics with backward compatibility. Below is
+a list of salient features of the resulting language:
+   — signals of both analog and digital types can be declared in the same module
+   — initial, always, and analog procedural blocks can appear in the same module
+   — both analog and digital signal values can be accessed (read operations) from any context (analog or
+          digital) in the same module
+   — digital signal values can be set (write operations) from any context outside of an analog proce-
+          dural block
+   — analog potentials and flows can only receive contributions (write operations) from inside an ana-
+          log procedural block
+   — the semantics of the initial and always blocks remain the same as in IEEE Std 1364 Verilog; the
+          semantics for the analog block are described in this manual
+   — the discipline declaration is extended to digital signals
+   — a new construct, connect statement, is added to facilitate auto-insertion of user-defined connection
+          modules between the analog and digital domains
+
+
+
+
+                                                       1
+                         Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                           Accellera Std VAMS-2023
+             Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+  —     when hierarchical connections are of mixed type (i.e., analog signal connected to digital port or dig-
+        ital signal connected to analog port), user-defined connection modules are automatically inserted to
+        perform signal value conversion
+
+
+1.3 Systems
+
+A system is considered to be a collection of interconnected components which are acted upon by a stimulus
+and produce a response. The components themselves can also be systems, in which case a hierarchical sys-
+tem is defined. If a component does not have any subcomponents, it is considered to be a primitive compo-
+nent. Each primitive component connects to zero or more nets. Each net connects to a signal which can
+traverse multiple levels of the hierarchy. The behavior of each component is defined in terms of values at
+each net.
+
+A signal is a hierarchical collection of nets which, because of port connections, are contiguous. If all the nets
+which make up a signal are in the discrete domain, the signal is a digital signal. If, on the other hand, all the
+nets which make up a signal are in the continuous domain, the signal is an analog signal. A signal which
+consists of nets from both domains is called a mixed signal.
+
+Similarly, a port whose connections are both analog is an analog port, a port whose connections are both
+digital is a digital port, and a port whose connections are both analog and digital is a mixed port. The compo-
+nents connect to nodes through ports and nets to build a hierarchy, as shown in Figure 1-1.
+
+
+
+
+                                                      Ports
+                                                      Node
+                               Module                                     Module
+
+                                                     Module
+
+
+                     Figure 1-1: Components connect to nodes through ports
+
+
+If a signal is analog or mixed, it is associated with a node (see 3.6), while a purely digital signal is not asso-
+ciated with a node. Regardless of the number of analog nets in an analog or mixed signal or how the analog
+nets in a mixed signal are interspersed with digital nets, the analog portion of an analog or mixed signal is
+represented by only a single node. This guarantees a mixed or analog signal has only one value which rep-
+resents its potential with respect to the global reference voltage (ground).
+
+In order to simulate systems, it is necessary to have a complete description of the system and all of its com-
+ponents. Descriptions of systems are usually given structurally. That is, the description of a system contains
+instances of components and how they are interconnected. Descriptions of components are given using
+behavior and/or structure. A behavior is a mathematical description which relates the signals at the ports of
+the components.
+
+1.3.1 Conservative systems
+
+An important characteristic of conservative systems is that there are two values associated with every node,
+the potential (also known as the across value or voltage in electrical systems) and the flow (the through
+value or current in electrical systems). The potential of the node is shared with all continuous ports and nets
+
+
+
+                                                        2
+                          Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                           Accellera Std VAMS-2023
+             Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+connected to the node so all continuous ports and nets see the same potential. The flow is shared so flow
+from all continuous ports and nets at a node shall sum to zero (0). In this way, the node acts as an infinitesi-
+mal point of interconnection in which the potential is the same everywhere on the node and on which no
+flow can accumulate. Thus, the node embodies Kirchhoff's Potential and Flow Laws (KPL and KFL). When
+a component connects to a node through a conservative port or net, it can either affect, or be affected by,
+either the potential at the node, and/or the flow onto the node through the port or net.
+
+With conservative systems it is also useful to define the concept of a branch. A branch is a path of flow
+between two nodes through a component. Every branch has an associated potential (the potential difference
+between the two nodes) and flow.
+
+A behavioral description of a conservative component is constructed as a collection of interconnected
+branches. The constitutive equations of the component are formulated so as to relate the branch potentials
+and flows. Refer to 5.4.2 for further details on the probe/source approach.
+
+1.3.1.1 Reference nodes
+
+The potential of a single node is given with respect to a reference node. The potential of the reference node,
+which is called ground in electrical systems, is always zero (0). Any net of continuous discipline can be
+declared to be ground. In this case, the node associated with the net shall be the global reference node in the
+circuit. This is compatible with all analog disciplines and can be used to bind a port of an instantiated mod-
+ule to the reference node.
+
+1.3.1.2 Reference directions
+
+The reference directions for a generic branch are shown in Figure 1-2.
+
+
+
+
+                         A                                                              B
+                                    flow
+                                               + potential        -
+
+                                    Figure 1-2: Reference directions
+
+
+The reference direction for a potential is indicated by the plus and minus symbols near each port. Given the
+chosen reference direction, the branch potential is positive whenever the potential of the port marked with a
+plus sign (A) is larger than the potential of the port marked with a minus sign (B). Similarly, the flow is pos-
+itive whenever it moves in the direction of the arrow (in this case from + to -).
+
+Verilog-AMS HDL uses associated reference directions. A positive flow enters a branch through the port
+marked with the plus sign and exits the branch through the port marked with the minus sign.
+
+1.3.2 Kirchhoff’s Laws
+
+In formulating continuous system equations, Verilog-AMS HDL uses two sets of relationships. The first are
+the constitutive relationships which describe the behavior of each component. Constitutive relationships can
+be kept inside the simulator as built-in primitives or they can be provided by Verilog-AMS HDL module
+definitions.
+
+
+
+
+                                                       3
+                         Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                           Accellera Std VAMS-2023
+             Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+The second set of relationships, interconnection relationships, describe the structure of the network. Inter-
+connection relationships, which contain information on how the components are connected to each other, are
+only a function of the system topology. They are independent of the nature of the components.
+
+A Verilog-AMS HDL simulator uses Kirchhoff’s Laws to define the relationships between the nodes and the
+branches. Kirchhoff’s Laws are typically associated with electrical circuits that relate voltages and currents.
+However, by generalizing the concepts of voltages and currents to potentials and flows, Kirchhoff’s Laws
+can be used to formulate interconnection relationships for any type of system.
+
+Kirchhoff’s Laws provide the following properties relating the quantities present on nodes and branches, as
+shown in Figure 1-3.
+  — Kirchhoff's Flow Law (KFL)
+       The algebraic sum of all flows out of a node at any instant is zero (0).
+  — Kirchhoff's Potential Law (KPL)
+       The algebraic sum of all the branch potentials around a loop at any instant is zero (0).
+
+These laws imply a node is infinitely small; so there is negligible difference in potential between any two
+points on the node and a negligible accumulation of flow.
+
+
+
+
+                          flow1
+                                       flow3                                                      +        -
+           -       +                               +         -                                    potential2
+                              flow2
+
+
+
+
+           potential                               potential
+
+
+                                                                                     potential1
+                                                                                             -
+
+
+
+
+                                                                                                               potential3
+                                                                                                                        -
+                                               +
+                                      potential
+
+
+
+
+                                                                                     +
+
+
+
+
+                                                                                                               +
+                                       -
+
+
+
+
+                                                                                                  +       -
+                                                                                                  potential4
+
+                              KFL                                                                 KPL
+
+
+                                                                               -potential1 -potential2
+                    flow1 + flow2 + flow3 = 0                                  +potential3 + potential4 = 0
+
+                 Figure 1-3: Kirchhoff’s Flow Law (KFL) and Potential Law (KPL)
+
+
+1.3.3 Natures, disciplines, and nets
+
+Verilog-AMS HDL allows definition of nets based on disciplines. The disciplines associate potential and
+flow natures for conservative systems or either only potential or only flow nature for signal-flow systems.
+The natures are a collection of attributes, including user-defined attributes, which describes the units (meter,
+gram, newton, etc.), absolute tolerance for convergence, and the names of potential and flow access func-
+tions.
+
+The disciplines and natures can be shared by many nets. The compatibility rules help enforce the legal oper-
+ations between nets of different disciplines.
+
+
+
+
+                                                       4
+                         Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                           Accellera Std VAMS-2023
+             Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+1.3.4 Signal-flow systems
+
+A discipline may specify two nature bindings, potential and flow, or it may specify only a single bind-
+ing, either potential or flow. Disciplines with two natures are know as conservative disciplines because
+nodes which are bound to them exhibit Kirchhoff’s Flow Law, and thus, conserve charge (in the electrical
+case). A discipline with only a potential nature or only a flow nature is known as a signal flow discipline.
+
+As a result of port connections of analog nets, a single node may be bound to a number of nets of different
+disciplines. If a node is bound only to disciplines which have potential nature only, current contributions to
+that node are not legal. Flow for such a node is not defined. Conversely, if a node is bound only to disci-
+plines which have flow nature only, potential contributions to that node are not legal. Potential for such a
+node is not defined.
+
+1.3.4.1 Potential signal-flow systems
+
+Potential signal flow models may be written so potentials of module outputs are purely functions of poten-
+tials at the inputs without taking flow into account.
+
+The following example is a level shifting voltage follower:
+
+     module shiftPlus5(in, out);
+     input in;
+     output out;
+     voltage in, out; //voltage is a signal flow
+                       //discipline compatible with
+                       //electrical, but having a
+                       //potential nature only
+     analog begin
+        V(out) <+ 5.0 + V(in);
+     end
+     endmodule
+
+If a number of such modules were cascaded in series, it would not be necessary to conserve charge (i.e., sum
+the flows) at any intervening node.
+
+If, on the other hand, the output of this device were bound to a node of a conservative discipline (e.g., elec-
+trical), then the output of the device would appear to be a controlled voltage source to ground at that
+node. In that case, the flow (i.e., current) through the source would contribute to charge conservation at the
+node. If the input of this device were bound to a node of a conservative discipline then the input would act as
+a voltage probe to ground. Thus, when a net of signal flow discipline with potential nature only is bound to a
+conservative node, contributions made to that net behave as voltage sources to ground.
+
+Nets of potential signal flow disciplines in modules may only be bound to input or output ports of the
+module, not to inout ports. In that case, potential contributions may not be made to input ports.
+
+1.3.4.2 Flow signal-flow systems
+
+Flow signal-flow models may be written so flows of module outputs are purely functions of flows at the
+inputs without taking potential into account.
+
+The following example is a current mirror:
+     module currmir(in, out);
+        input in;
+        output out;
+        current in, out; // current is a signal flow
+
+
+
+
+                                                       5
+                         Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                           Accellera Std VAMS-2023
+             Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+                                   // discipline compatible with
+                                   // electrical, but having a
+                                   // flow nature only
+
+        analog begin
+           I(out) <+ -I(in);
+        end
+     endmodule
+
+If a number of such modules were cascaded in series, it would not be necessary to conserve charge (i.e., sum
+the potentials) at any loop of branches.
+
+However, if the output of this device were bound to a node of a conservative discipline (e.g., electrical), then
+the output of the device would appear to be a controlled current source flowing out of that node. In that case,
+the potential (i.e., voltage) across the source would contribute to charge conservation at the node. If the input
+of this device were bound to a node of a conservative discipline then the input would act as a current probe
+inbound from that node. Thus, when a net of signal flow discipline with flow nature only is bound to a con-
+servative node, contributions made to that net behave as current sources.
+
+Nets of flow signal-flow disciplines in modules may only be bound to input or output ports of the module,
+not to inout ports. Flow contributions may not be made to input ports in this case.
+
+1.3.5 Mixed conservative/signal flow systems
+
+When practicing the top-down design style, it is extremely useful to mix conservative and signal-flow com-
+ponents in the same system. Users typically use signal-flow models early in the design cycle when the sys-
+tem is described in abstract terms, and gradually convert component models to conservative form as the
+design progresses. Thus, it is important to be able to initially describe a component using a signal-flow
+model, and later convert it to a conservative model, with minimum changes. It is also important to allow
+conservative and signal-flow components to be arbitrarily mixed in the same system.
+
+The approach taken is to write component descriptions using conservative semantics, except port and net
+declarations only require types for those values which are actually used in the description. Thus, signal-flow
+ports only require the type of either potential or flow to be specified, whereas conservative ports require
+types for both values (the potential and flow).
+
+For example, consider a differential voltage amplifier, a differential current amplifier, and a resistor. The
+amplifiers are written using signal-flow ports and the resistor uses conservative ports.
+
+     module voltage_amplifier (out, in);
+        input in;
+        output out;
+        voltage out,      // Discipline voltage defined elsewhere
+                 in;      // with access function V()
+        parameter real GAIN_V = 10.0;
+
+         analog
+            V(out) <+ GAIN_V * V(in);
+
+     endmodule
+
+
+In this case, only the voltage on the ports are declared because only voltage is used in the body of the model.
+
+     module current_amplifier (out, in);
+        input in;
+
+
+
+
+                                                        6
+                          Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                           Accellera Std VAMS-2023
+             Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+         output out;
+         current out,      // Discipline current defined elsewhere
+                  in;      // with access function I()
+         parameter real GAIN_I = 10.0;
+
+         analog
+            I(out) <+ GAIN_I * I(in);
+
+     endmodule
+
+
+Here, only current is used in the body of the model, so only current need be declared at the ports.
+
+     module resistor (a, b);
+        inout a, b;
+        electrical a, b;        // access functions are V() and I()
+        parameter real R = 1.0;
+
+         analog
+            V(a,b) <+ R * I(a,b);
+
+     endmodule
+
+
+The description of the resistor relates both the voltage and current on the ports. Both are defined in the con-
+servative discipline electrical.
+
+In summary, only those signals types declared on the ports are accessible in the body of the model. Con-
+versely, only those signals types used in the body need be declared.
+
+This approach provides all of the power of the conservative formulation for both signal-flow and conserva-
+tive ports, without forcing types to be declared for unused signals on signal-flow nets and ports. In this way,
+the first benefit of the traditional signal-flow formulation is provided without the restrictions.
+
+The second benefit, that of a smaller, more efficient set of equations to solve, is provided in a manner which
+is hidden from the user. The simulator begins by treating all ports as being conservative, which allows the
+connection of signal-flow and conservative ports. This results in additional unnecessary equations for those
+nodes which only have signal-flow ports. This situation can be recognized by the simulator and those equa-
+tions eliminated.
+
+Thus, this approach to allowing mixed conservative/signal-flow descriptions provides the following bene-
+fits:
+   — Conservative components and signal-flow components can be freely mixed. In addition, signal-flow
+        components can be converted to conservative components, and vice versa, by modifying only the
+        component behavioral description.
+   — Many of the capabilities of conservative ports, such as the ability to access flow and the ability to
+        access floating potentials, are available with signal-flow ports.
+   — Natures only have to be given for potentials and flows if they are accessed in a behavioral descrip-
+        tion.
+   — If nets and ports are used only in a structural description (only in instance statements), then no
+        natures need be specified.
+
+
+
+
+                                                       7
+                         Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                          Accellera Std VAMS-2023
+            Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+1.4 Conventions used in this document
+
+This document is organized into sections, each of which focuses on some specific area of the language.
+There are subsections within each section to discuss individual constructs and concepts. The discussion
+begins with an introduction and an optional rationale for the construct or the concept, followed by syntax
+and semantic description, followed by some examples and notes.
+
+The formal syntax of Verilog-AMS HDL is described using Backus-Naur Form (BNF). The following con-
+ventions are used:
+  1) Lower case words, some containing embedded underscores, are used to denote syntactic categories.
+        For example:
+           module_declaration
+
+  2)   Boldface red characters denote reserved keywords, operators and punctuation marks as required part
+       of the syntax. For example:
+          module      =      ;
+
+
+  3)   Blue characters are used to denote syntax productions that are Verilog-AMS extensions to IEEE Std
+       1364 Verilog syntax. For example:
+          connectrules_declaration ::=
+            connectrules connectrules_identifier ;
+             { connectrules_item }
+             endconnectrules
+
+
+  4)   A vertical bar ( | ) that is not in boldface-red separates alternative items. For example:
+          parameter_type ::= integer | real | realtime | time | string
+
+  5)   Square brackets ( [ ] ) that are not in boldface-red enclose optional items. For example:
+         name_of_module_instance ::= module_instance_identifier [ range ]
+
+
+  6)   Braces ( { } ) that are not in boldface-red enclose a repeated item. The item may appear zero or more
+       times; the repetitions occur from left to right as with an equivalent left-recursive rule. Thus, the fol-
+       lowing two rules are equivalent:
+          list_of_param_assignments ::= param_assignment { , param_assignment }
+          list_of_param_assignments ::=
+               param_assignment
+             | list_of_param_assignments , param_assignment
+
+
+The main text uses italicized font when a term is being defined, and constant-width font for examples,
+file names, and while referring to constants. Reserved keywords in the main text and in examples are
+in a constant-width bold font.
+
+
+1.5 Contents
+
+This document contains the following clauses and annexes:
+
+1. Verilog-AMS introduction
+This clause gives the overview of analog modeling, defines basic concepts, and describes Kirchhoff’s Poten-
+tial and Flow Laws.
+
+
+
+                                                        8
+                          Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                           Accellera Std VAMS-2023
+             Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+2. Lexical conventions
+This clause defines the lexical tokens used in Verilog-AMS HDL.
+
+3. Data types
+This clause describes the data types: integer, real, parameter, nature, discipline, and net, used in Verilog-
+AMS HDL.
+
+4. Expressions
+This clause describes expressions, mathematical functions, and time domain functions used in Verilog-AMS
+HDL.
+
+5. Analog behavior
+This clause describes the basic analog block and procedural language constructs available in Verilog-AMS
+HDL for behavioral modeling.
+
+6. Hierarchical structures
+This clause describes how to build hierarchical descriptions using Verilog-AMS HDL.
+
+7. Mixed signal
+This clause describes the mixed-signal aspects of the Verilog-AMS HDL language.
+
+8. Scheduling semantics
+This clause describes the basic simulation cycle as applicable to Verilog-AMS HDL.
+
+9. System tasks and functions
+This clause describes the system tasks and functions in Verilog-AMS HDL.
+
+10. Compiler directives
+This clause describes the compiler directives in Verilog-AMS HDL.
+
+11. Using VPI routines
+This clause describes how the VPI routines are used.
+
+12. VPI routine definitions
+This clause defines each of the VPI routines in alphabetical order.
+
+A. (normative) Formal syntax definition
+This annex describes formal syntax for all Verilog-AMS HDL constructs in Backus-Naur Form (BNF).
+
+B. (normative) List of keywords
+This annex lists all the words which are recognized in Verilog-AMS HDL as keywords.
+
+C. (normative) Analog language subset
+This annex describes the analog subset of Verilog-AMS HDL.
+
+D. (normative) Standard definitions
+This annex provides the definitions of several natures, disciplines, and constants which are useful for writing
+models in Verilog-AMS HDL.
+
+E. (normative) SPICE compatibility
+This annex describes the Spice compatibility with Verilog-AMS HDL.
+
+F. (normative) Discipline resolution methods
+This annex provides the semantics for two methods of resolving the discipline of undeclared interconnect.
+
+
+
+                                                       9
+                         Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                          Accellera Std VAMS-2023
+            Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+G. (informative) Change history
+This annex provides a list of changes between various versions of the Verilog-AMS Language Reference
+Manual.
+
+H. (informative) Glossary
+This annex describes various terms used in this document.
+
+
+
+
+                                                      10
+                        Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+                                           Accellera Std VAMS-2023
+             Accellera Standard for VERILOG-AMS - Analog and Mixed-signal Extensions to Verilog HDL
+
+
+2. Lexical conventions
+
+2.1 Overview
+
+This clause describes the lexical tokens used in Verilog-AMS HDL source text and their conventions.
+
+
+2.2 Lexical tokens
+
+Verilog-AMS HDL source text files shall be a stream of lexical tokens. A lexical token shall consist of one
+or more characters. The layout of tokens in a source file is free format — that is, spaces and newlines shall
+not be syntactically significant other than being token separators, except escaped identifiers (see 2.8.1).
+
+The types of lexical tokens in the language are as follows:
+  — white space
+  — comment
+  — operator
+  — number
+  — string
+  — identifier
+  — keyword
+
+
+2.3 White space
+
+White space shall contain the characters for spaces, tabs, newlines, and formfeeds. These characters shall be
+ignored except when they serve to separate other lexical tokens. However, spaces and tabs shall be consid-
+ered significant characters in strings (see 2.7).
+
+
+2.4 Comments
+
+The Verilog-AMS HDL has two forms to introduce comments. A one-line comment shall start with the two
+characters // and ends with a newline. Block comments shall start with /* and end with */. Block com-
+ments shall not be nested. The one-line comment token // shall not have any special meaning in a block
+comment.
+
+
+comment ::=                                                                                           // from A.9.2
+        one_line_comment
+      | block_comment
+one_line_comment ::= // comment_text \n
+block_comment ::= /* comment_text */
+comment_text ::= { Any_ASCII_character }
+
+                                    Syntax 2-1—Syntax for comments
+
+
+2.5 Operators
+
+Operators are single, double, or triple character sequences and are used in expressions. Clause 4 discusses
+the use of operators in expressions.
+
+
+
+
+                                                       11
+                         Copyright © 2024 Accellera Systems Initiative. All rights reserved.
+
