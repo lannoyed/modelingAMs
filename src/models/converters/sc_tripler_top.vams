@@ -40,11 +40,12 @@
 //   connect module LRM-2023 7.8 -- resolved inside each generic_switch
 //                  instance by Symphony's automatic insertion, not by a
 //                  project-specific connect module.
-//   `from` in the ANSI header -- legal per LRM-2023 Annex A.2 but rejected by
-//                  Symphony on sub-modules; kept here because this is a `_top`
-//                  module, which the failure was never reproduced on. See
-//                  ../../../.claude/skills/verilog-ams/symphony_deviations.md
-//                  row 1 and its scope note.
+//   `from (0:inf)` LRM-2023 §A.2.4 attaches the `value_range` to
+//                  `param_assignment` itself, so it rides along with each
+//                  body-level declaration spliced in from the PARAM file.
+//                  Symphony's rejection of `from` (symphony_deviations.md
+//                  row 1) is specific to a `value_range` inside a `#( ... )`
+//                  list, which this module no longer has.
 //
 // Conservative `electrical` nodes run throughout the charge-transfer path;
 // `phi1`/`phi2` are plain digital `wire`s, connected straight into each
@@ -60,19 +61,17 @@
 // this tiering lives entirely in this module's parameter naming and
 // instantiation choices, not in a passthrough field on the sub-module.
 //
-// Naming/parameter convention ("_top" vs. sub-module, see
-// pitfalls/parameters.md): this is a `_top` block -- the terminal module a
-// testbench instantiates directly, never itself instantiated-with-overrides
-// by anything else in this repo. That means override-binding reliability
-// (the reason generic_switch's own header stays bare) isn't a constraint
-// here, so this module keeps the ANSI-header + <NAME>_PARAM.vams convention
-// with `from (0:inf)` elaboration-time range guards, spliced directly inside
-// `#( ... )` -- the one grammar context (LRM-2023 module_parameter_port_list)
-// where a comma-chained, semicolon-free run of `parameter_declaration`s is
-// legal. c1/c2 (which this module reads directly in its own `<+`
-// contributions) get that same elaboration-time check for free from the
-// PARAM file; ron_tier1/2/3, roff, trise, tfall are pure passthrough
-// overrides into generic_switch, which range-guards them itself at runtime.
+// Parameter convention (`generic_*` vs. not, see pitfalls/parameters.md):
+// this module is **not** `generic_*`, so it is the SPICE-facing side of the
+// split -- it stands in for a subcircuit that hands over no parameters, and
+// therefore owns a complete, self-sufficient set in sc_tripler_top_PARAM.vams.
+// That file is `` `include``d in the body below, after the port and discipline
+// declarations, as `;`-terminated declarations (LRM-2023 §A.1.4) with
+// `from (0:inf)` kept on every line for elaboration-time bounding. c1/c2 --
+// the only parameters this module reads in its own `<+` contributions -- get
+// that check directly; ron_tier1/2/3, roff, trise, tfall are pure passthrough
+// overrides into generic_switch, which is `generic_*`, carries a bare ANSI
+// header, and range-guards them itself at runtime.
 //
 // Limitations: ideal caps (no ESR/ESL), ideal switches (see
 // generic_switch.vams), no internal non-overlap generation -- phi1/phi2 must
@@ -84,14 +83,15 @@
 `include "disciplines.vams"
 `include "constants.vams"
 
-module sc_tripler_top #(
-`include "sc_tripler_top_PARAM.vams"
-) (
-    inout vin, vout, gnd,
-    input wire phi1, phi2
+module sc_tripler_top (
+    vin, vout, gnd, phi1, phi2
 );
+  inout vin, vout, gnd;
+  input wire phi1, phi2;
   electrical vin, vout, gnd;
   electrical c1_top, c1_bot, c2_top, c2_bot, n2;
+
+`include "sc_tripler_top_PARAM.vams"
 
   // --- phi1 (charge): C1, C2 in parallel across Vin -> GND ---
   generic_switch #(.ron(ron_tier1), .roff(roff), .trise(trise), .tfall(tfall)) u_s1a (.p(c1_top), .n(vin), .ctrl(phi1));
