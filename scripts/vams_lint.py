@@ -19,7 +19,8 @@ Checks (E = error, W = warning):
   E modname       module name != filename stem
   E keyword       declared identifier collides with a reserved keyword (Annex B)
   E std-discipline redeclares a nature/discipline the standard defines (Annex D)
-  W no-analog     file uses electrical/branch quantities but has no analog block
+  W no-analog     V()/I() used outside every analog and procedural block (a
+                  sampled read inside always/initial is legitimate — an ADC)
 
 `--docs` mode runs the same checks over the ```verilog blocks embedded in
 `.claude/skills/**/*.md` and CLAUDE.md. Those blocks are the skeletons every new
@@ -67,6 +68,7 @@ DECL_NAME_RE = re.compile(
 )
 MODULE_RE = re.compile(r"^\s*module\s+([A-Za-z_]\w*)")
 ANALOG_START_RE = re.compile(r"^\s*analog\b(?!\s+function)")
+PROC_START_RE = re.compile(r"^\s*(always|initial)\b")
 QUANTITY_RE = re.compile(r"\b[VI]\s*\(")
 
 # --docs mode: Verilog embedded in Markdown.
@@ -133,11 +135,11 @@ def strip_comments(lines):
     return out
 
 
-def analog_regions(lines):
-    """Approximate the line ranges of analog blocks via begin/end nesting."""
+def block_regions(lines, start_re=ANALOG_START_RE):
+    """Approximate the line ranges of blocks opened by `start_re` via begin/end nesting."""
     regions, i = [], 0
     while i < len(lines):
-        if ANALOG_START_RE.search(lines[i]):
+        if start_re.search(lines[i]):
             depth, j, seen_begin = 0, i, False
             while j < len(lines):
                 depth += len(re.findall(r"\bbegin\b", lines[j]))
@@ -177,7 +179,7 @@ def lint(path: Path, raw: list[str] | None = None, suppress: frozenset = frozens
         if "modname" not in suppress and name != path.stem:
             errors.append((module_line + 1, "modname", f"module '{name}' != filename stem '{path.stem}'"))
 
-    regions = analog_regions(lines)
+    regions = block_regions(lines)
 
     def in_analog(idx):
         return any(a <= idx <= b for a, b in regions)
@@ -202,8 +204,18 @@ def lint(path: Path, raw: list[str] | None = None, suppress: frozenset = frozens
                 errors.append((n, "keyword",
                                f"'{name}' is a reserved keyword (LRM-2023 Annex B)"))
 
-    if not regions and any(QUANTITY_RE.search(l) for l in lines):
-        warnings.append((1, "no-analog", "V()/I() used but no analog block found"))
+    if not regions:
+        # A V()/I() read inside an always/initial block is a *sampled* value at
+        # that event — legal, and exactly what a converter does
+        # (pitfalls/connect_rules.md). Only a quantity sitting outside every
+        # procedural block is orphaned, which is the case worth a warning.
+        proc = block_regions(lines, PROC_START_RE)
+        orphan = next((i for i, l in enumerate(lines)
+                       if QUANTITY_RE.search(l)
+                       and not any(a <= i <= b for a, b in proc)), None)
+        if orphan is not None:
+            warnings.append((orphan + 1, "no-analog",
+                             "V()/I() used outside any analog or procedural block"))
 
     return errors, warnings
 

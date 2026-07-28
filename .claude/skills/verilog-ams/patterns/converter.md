@@ -11,32 +11,46 @@ sampling instants, quantization, and connect-rule boundaries.
   covers a spec sweep without duplication.
 
 ## Vetted skeleton — ideal N-bit sampling ADC
+Live reference: no ADC is shipped in `src/models/` yet. For the digital-domain
+conventions this skeleton relies on (`wire` control, `#` delays in `timescale
+units, guards in a plain `initial`), the shipped references are
+`src/models/converters/generic_clkgen.vams` and `generic_switch.vams`.
+
 ```verilog
+`timescale 1ns / 1ps
 `include "disciplines.vams"
 `include "constants.vams"
 
-module adc_ideal #(parameter integer nbits = 12) (vin, vref, clk, dout);
+module adc_ideal(vin, vref, clk, dout);
   // Why: golden reference for a real ADC. Ideal sample-and-quantize; validate the
   // downstream logic before adding INL/DNL/noise non-idealities.
+  // Parameters FIRST here, ahead of the port declarations, because `dout`'s
+  // width depends on `nbits`. That is the one case where the usual order
+  // (ports and disciplines, then the parameters) has to invert -- a width
+  // cannot reference a parameter declared below it.
+  parameter integer nbits = 12 from [1:32];
+  parameter real    tap   = 0.0 from [0:inf);     // aperture delay [ns]
+                                                  // (== `timescale unit, not seconds)
+
   input  vin, vref, clk;
   output [nbits-1:0] dout;
   electrical vin, vref;
-  logic clk;
-  logic [nbits-1:0] dout;
+  wire   clk;                                     // digital control: `wire`, never
+                                                  // the `logic` discipline
+  reg [nbits-1:0] dout;                           // driven procedurally -> reg
 
-  parameter real tap = 0.0 from [0:inf);          // aperture delay [s]
+  localparam integer levels = 1 << nbits;         // parameter-only -> localparam
 
-  integer code, levels;
+  integer code;
   real    lsb, vsample;
 
-  analog begin
-    levels = (1 << nbits);
-    lsb    = V(vref) / levels;
-  end
-
-  // sample on clk edge — event domain, keep out of analog block
+  // No analog block: an ideal ADC has no continuous-time behavior to contribute.
+  // Sampling happens in the event domain, where V() reads are sampled values at
+  // the edge — which is exactly what a converter wants (pitfalls/connect_rules.md).
   always @(posedge clk) begin
     vsample = V(vin);                             // analog potential at the edge
+    lsb     = V(vref) / levels;                   // sampled here too, NOT in an
+                                                  // analog block — see below
     code    = vsample / lsb;                      // truncate = ideal quantize
     if (code < 0)        code = 0;
     if (code > levels-1) code = levels-1;
@@ -44,6 +58,35 @@ module adc_ideal #(parameter integer nbits = 12) (vin, vref, clk, dout);
   end
 endmodule
 ```
+
+Three things in that skeleton are conventions, not taste:
+- **`wire clk`, not `logic clk`.** Digital control and data signals are plain
+  `wire`; Symphony's automatic D2A/A2D resolves the boundary
+  (`pitfalls/connect_rules.md`, 2026-07-01).
+- **`tap` is in `timescale units (ns), not seconds.** A `#` delay under the
+  repo-wide `` `timescale 1ns / 1ps`` is a count of nanoseconds. This skeleton
+  declared `tap` in **seconds** until 2026-07-28, so a 1 ns aperture written the
+  way its own unit comment demanded (`1e-9`) meant 1e-9 ns and **rounded to
+  zero** — a parameter that silently did nothing. See `pitfalls/convergence.md`.
+- **`lsb` is computed in the `always` block, not an `analog` one.** Assigning it
+  in the analog block and reading it from the digital block puts one variable in
+  two contexts, which LRM-2023 §7.2.2 forbids:
+
+  > It shall be an error to assign to a given variable in both contexts.
+
+  Sampling `V(vref)` at the edge, alongside `V(vin)`, keeps the whole quantizer
+  in one context and is what the hardware does anyway.
+
+**Naming.** Call it `generic_adc_ideal` if another model in this repo will
+instantiate it — bare ANSI parameter header, runtime `initial` guards. Leave it
+unprefixed if it stands in for a SPICE subcircuit — `_PARAM.vams` file, `from`
+ranges on body declarations. See `pitfalls/parameters.md`; the prefix is the
+whole decision.
+
+**Limitation to remove first:** no input loading. The sampling network draws no
+current, so `vin` sees an infinite impedance. Add `I(vin) <+ ddt(cin*V(vin))` in
+an analog block — and note that doing so is what makes the analog block earn its
+place here.
 
 ## PLL note
 Model phase, not the carrier, for speed: VCO phase via `Phase <+ idt(kvco*V(vctrl))`,
