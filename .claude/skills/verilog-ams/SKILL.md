@@ -5,7 +5,7 @@ description: Use when defining a modeling strategy, implementing a Verilog-AMS (
   targeting Siemens Questa ADMS / Symphony. Triggers on Verilog-AMS, AMS model,
   electrical discipline, `<+` contributions, connectrules, transition/slew/laplace,
   disciplines.vams, or any request to model an analog or mixed-signal block.
-version: 2.2
+version: 2.3
 ---
 
 # Verilog-AMS Modeling (Siemens Symphony)
@@ -18,11 +18,19 @@ No testbenches, no driver modules, no analysis setups, no verification. See CLAU
 1. Read the repo CLAUDE.md (three-stage output contract + Siemens ground rules).
 2. Identify the block class -> read the matching file in `patterns/`.
 3. Skim `pitfalls/` for anything relevant (always check `convergence.md`,
-   `connect_rules.md`, and `parameters.md`).
-4. Produce STRATEGY, IMPLEMENTATION, STIMULI.
-5. Run `python3 scripts/vams_lint.py <file>.vams` on every emitted module and
-   fix all errors before presenting it.
-6. Emit a SKILL-UPDATE candidate (protocol below).
+   `connect_rules.md`, and `parameters.md`), plus `symphony_deviations.md` if
+   the model uses parameters ranges or more than one procedural block.
+4. **Grammar-first trigger.** If the model uses a construct that appears
+   nowhere in `src/models/` or `patterns/`, check `references/grammar_bnf.txt`
+   before emitting it. "Not in a vetted skeleton" is an objective test;
+   "when uncertain" is not, and uncertainty is exactly the signal that fails
+   quietly.
+5. Produce STRATEGY, IMPLEMENTATION, STIMULI.
+6. Run both checkers on what you emitted and fix every error before presenting:
+   - `python3 scripts/vams_lint.py <file>.vams` — structural rules
+   - `python3 scripts/lrm_cite_check.py <file>.vams` — every LRM citation and
+     quote you wrote actually says that, in that clause
+7. Emit a SKILL-UPDATE candidate (protocol below).
 
 ## LRM ground truth — quote-or-grep rule
 The normative LRM text lives as verbatim greppable files in `docs/lrm/`
@@ -31,8 +39,12 @@ The normative LRM text lives as verbatim greppable files in `docs/lrm/`
 **VAMS-2023** (`VAMS-LRM-2023.pdf` at the repo root, 442 pp.) — the text is
 there, so there is no excuse for an unverified LRM claim.
 
-- **Never assert an LRM rule from memory.** Either grep `docs/lrm/` this
-  session, or cite a rule in this skill that carries a verbatim LRM quote.
+- **Never assert an LRM rule from memory.** Either look it up this session, or
+  cite a rule in this skill that carries a verbatim LRM quote.
+- **Look it up with one command:** `python3 scripts/lrm_lookup.py <term>`. It
+  prints a paste-ready citation — clause, printed page, and the text as a
+  blockquote — for any keyword, `$task`, or phrase. Paste that under your claim
+  and it is already in the form the checker verifies.
 - Uncertain whether a construct is legal or where it may appear (analog block
   vs. digital process, contribution context, analog events)? Check
   `references/grammar_bnf.txt` first — the grammar is the compact structural
@@ -41,6 +53,15 @@ there, so there is no excuse for an unverified LRM claim.
   LRM-derived claim added here must carry the verbatim quote plus clause
   number and revision (e.g. "LRM-2023 §5.6.1"). Quotes can be spot-checked;
   paraphrases can't.
+- **The rule is enforced, not trusted.** `python3 scripts/lrm_cite_check.py`
+  re-reads every citation in the repo and fails on invented text, on a quote
+  that belongs to a different clause, and on a clause number that does not
+  exist. What it checks: double-quoted spans on the citation's own line, and
+  blockquotes just below it. What it cannot check: paraphrase — so quote when
+  the exact wording carries the argument.
+- **Spec vs. tool.** If Symphony disagrees with the text, that belongs in
+  `symphony_deviations.md`, with the reproduced error and the module that
+  produced it — never in a pitfall dressed up as an LRM rule.
 
 ## Discipline decision table
 **All of these are standard** — LRM-2023 Annex D §D.1 defines them, and they
@@ -67,6 +88,13 @@ can't provide. See `pitfalls/connect_rules.md`.
 - `converter.md` — ADC/DAC, PLL (mixed-signal, sampling, quantization)
 - `sensor.md`    — sensors/transducers (physical-domain -> electrical)
 Each = strategy notes + vetted module skeleton + stimulus-plan notes.
+
+## Tool nonconformance (`symphony_deviations.md`)
+Where Symphony disagrees with the LRM: two confirmed rows today (`from` in an
+ANSI header; one `analog` block per module). Every row carries the reproduced
+error text and the module that produced it — **a row without evidence is a
+hypothesis and does not justify a code change.** Read it before working around
+anything that "should" be legal.
 
 ## Known pitfalls (`pitfalls/`)
 - `convergence.md`  — discontinuity smoothing, abstol, timestep control

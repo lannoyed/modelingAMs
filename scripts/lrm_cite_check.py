@@ -45,12 +45,15 @@ SCAN_GLOBS = ("CLAUDE.md", "README.md", "docs/**/*.md",
 EXCLUDE_NAMES = {"CHANGELOG.md"}
 EXCLUDE_DIRS = {REPO / "docs" / "lrm"}
 
-# Prose quotes: straight or curly double quotes, and Markdown blockquote lines.
-# Newlines are allowed inside a quote — LRM quotes in this repo routinely wrap
-# across two or three lines, and requiring one line silently checked nothing.
-PROSE_QUOTE_RE = re.compile(r'"([^"]{12,}?)"|“([^”]{12,}?)”')
-# Code quotes: inline spans and fenced blocks, compared whitespace-free.
-CODE_SPAN_RE = re.compile(r"`{1,3}([^`\n]{12,})`{1,3}")
+# Delimiters are paired sequentially (1st with 2nd, 3rd with 4th, ...) rather
+# than by regex. A regex pairing lets a *short* span — `from`, "ok" — go
+# unmatched and leave its closing delimiter free, so the next match starts
+# there and captures the prose between two spans as if it were quoted. In a
+# Markdown table row full of backticks that produced a confident, entirely
+# fictional "quote" every time.
+MIN_QUOTE_CHARS = 12
+DQUOTE_RE = re.compile(r'"')
+CURLY_RE = re.compile(r"[“”]")
 
 
 def scan_set() -> list[Path]:
@@ -79,6 +82,14 @@ def contexts(path: Path):
     buf, start = [], 1
     for n, line in enumerate(lines, 1):
         is_row = line.lstrip().startswith("|")
+        # A blockquote introduced by a paragraph ("...as LRM-2023 §6.2 says:")
+        # is separated from it by a blank line. Keep the two in one context, or
+        # the quote can never be matched to the citation that introduces it.
+        if not line.strip() and buf:
+            nxt = next((l for l in lines[n:] if l.strip()), "")
+            if nxt.lstrip().startswith(">"):
+                buf.append(line)
+                continue
         if is_row or not line.strip():
             if buf:
                 yield start, "\n".join(buf)
@@ -106,12 +117,20 @@ def quotes_in(text: str):
     blank lines at all — holds many quotes that have nothing to do with any
     citation in it. Only quotes adjacent to the citation are its evidence.
     """
-    for m in PROSE_QUOTE_RE.finditer(text):
-        a, b = _line_span(text, m.start(), m.end())
-        yield "prose", m.group(1) or m.group(2), a, b
-    for m in CODE_SPAN_RE.finditer(text):
-        a, b = _line_span(text, m.start(), m.end())
-        yield "code", m.group(1), a, b
+    # Backtick spans are deliberately NOT checked. In this repo backticks mark
+    # filenames, identifiers, module names and quoted *tool* error messages far
+    # more often than they mark quoted LRM text, and a Symphony error sitting
+    # next to an LRM citation is not a claim about the LRM. To have a grammar
+    # production verified, put it in a blockquote — `contains_code` handles the
+    # re-spacing that BNF picks up when it is pasted into prose.
+    for kind, delim in (("prose", DQUOTE_RE), ("prose", CURLY_RE)):
+        marks = list(delim.finditer(text))
+        for open_m, close_m in zip(marks[::2], marks[1::2]):
+            body = text[open_m.end():close_m.start()]
+            if len(body) < MIN_QUOTE_CHARS:
+                continue
+            a, b = _line_span(text, open_m.start(), close_m.end())
+            yield kind, body, a, b
     # Consecutive "> " lines are one blockquote. Kind "block" gets a looser
     # adjacency rule than inline quotes: a blockquote is unambiguously a
     # quotation, so it is still this citation's evidence when it sits on the
@@ -161,8 +180,10 @@ def check_file(path: Path, lrm: Lrm, listing: bool = False):
                 frags = quote_fragments(quote)
                 if not frags:
                     continue
-                hit = contains_code if kind == "code" else contains
-                missing = [f for f in frags if not hit(haystack, f)]
+                # BNF pasted into prose gets re-spaced; fall back to a
+                # whitespace-free comparison before calling it a misquote.
+                missing = [f for f in frags
+                           if not (contains(haystack, f) or contains_code(haystack, f))]
                 if not missing:
                     if listing:
                         print(f"    ok [{kind}] {frags[0][:60]}...")
@@ -194,6 +215,7 @@ def self_test(lrm: Lrm) -> int:
         "mangled_quote.md": {"quote-not-found"},
         "wrong_clause.md": {"quote-in-wrong-clause"},
         "bad_clause.md": {"unknown-clause"},
+        "bnf_blockquote.md": set(),
     }
     failures = 0
     for name, want in expected.items():

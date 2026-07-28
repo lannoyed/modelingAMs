@@ -1,5 +1,10 @@
 # Pitfall: Parameter declaration & override (Symphony)
 
+> Two findings below are **tool nonconformances, not LRM rules** — `from` in an
+> ANSI header, and one `analog` block per module. Both now have rows in
+> `../symphony_deviations.md` with their reproduced error text. Read that first;
+> the dated entries here keep the full reasoning and the correction history.
+
 ## Rules
 - Declare parameters in the **ANSI-style module header**, not as body statements:
   ```verilog
