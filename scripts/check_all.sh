@@ -22,7 +22,7 @@ cd "$(dirname "$0")/.."
 FAST=0
 [ "$1" = "--fast" ] && FAST=1
 
-TOTAL=7
+TOTAL=8
 STEP=0
 N_SKIPPED=0
 SKIPPED=""
@@ -52,6 +52,9 @@ python3 scripts/check_artifacts.py
 step "lrm_cite_check (every LRM citation and quote)"
 python3 scripts/lrm_cite_check.py --self-test
 python3 scripts/lrm_cite_check.py
+
+step "models_index --check (src/models/INDEX.md not stale)"
+python3 scripts/models_index.py --check
 
 step "lrm_symbols --check (symbol index not stale)"
 python3 scripts/lrm_symbols.py --check

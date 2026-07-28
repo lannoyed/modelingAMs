@@ -17,6 +17,8 @@ Testbenches, driver modules, analysis setups, and verification are out of scope.
 - `src/models/analog/` — op-amps, LDOs, filters (conservative electrical)
 - `src/models/converters/` — ADC/DAC, PLL (mixed-signal)
 - `src/models/sensors/` — transducers (physical-domain -> electrical)
+- `src/models/INDEX.md` — generated index: every model's ports, parameters and kind
+- `docs/BACKLOG.md` — known drift and deferred work, with why each item waits
 - `stimuli/` — stimulus-plan reports, `<block>.md` (sequences, corners, ranges)
 - `docs/models/` — per-model STRATEGY notes, `<block>.md` (stage 1 of the contract)
 - `docs/lrm/` — the normative LRM text, verbatim and greppable
@@ -45,6 +47,7 @@ into a green result.
 | `vams_lint.py --docs` | The same rules hold in the skeletons embedded in the skill's Markdown |
 | `check_artifacts.py` | Every model has all three deliverables: a STRATEGY note and a STIMULI plan beside it |
 | `lrm_cite_check.py` | Every LRM citation and quoted span in the repo really says that, in that clause |
+| `models_index.py --check` | `src/models/INDEX.md` still describes the models it indexes |
 | `lrm_symbols.py --check` | The symbol index matches `docs/lrm/` |
 | `lrm_annex_data.py --check` | The linter's keyword/discipline data matches Annexes B and D |
 | `lrm_convert.py --check` | `docs/lrm/` is still a pure function of the PDF — nobody hand-edited ground truth |
