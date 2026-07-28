@@ -86,7 +86,10 @@ def normalize(text: str, join_hyphens: bool = True) -> str:
     guessing, so a genuine hyphen never reads as a failed match.
     """
     text = _dehyphenate(text, join_hyphens)
-    text = (text.replace("’", "'").replace("‘", "'")
+    # The PDF renders Verilog's backtick as a typographic opening quote, so the
+    # standard's own text reads "the ‘timescale directive" where a model header
+    # writes `timescale. Same token, different glyph after extraction.
+    text = (text.replace("`", "'").replace("’", "'").replace("‘", "'")
                 .replace("“", '"').replace("”", '"')
                 .replace("—", "-").replace("–", "-")
                 .replace("…", "..."))
