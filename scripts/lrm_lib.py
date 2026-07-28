@@ -187,7 +187,9 @@ class Lrm:
         """
         candidates = [s for s in self.sections.values()
                       if s.clause_number == clause.number and s.page <= pdf_page]
-        return max(candidates, key=lambda s: s.page, default=None)
+        # Two subsections often start on the same page; the later one in
+        # document order is the one the text at that point belongs to.
+        return candidates[-1] if candidates else None
 
     def file_line(self, clause: Clause, pdf_page: int, line_in_page: int) -> int:
         """1-based line number within the clause file, for `file:line` output."""
@@ -206,6 +208,8 @@ class Lrm:
         """
         hits, seen = [], set()
         for clause in self.clauses:
+            if not clause.number:
+                continue  # cover pages and the table of contents cite nothing
             for pdf_page, text in self.pages(clause):
                 if not contains(text, needle):
                     continue

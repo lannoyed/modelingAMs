@@ -9,7 +9,24 @@
 // blocks -- that bookkeeping (e.g. sc_tripler_top's ron_tier1/2/3 naming)
 // belongs to the caller, not here (see "Dropped: tier" below).
 //
-// LRM/Symphony features: `ctrl` is a plain digital `wire`; Symphony's
+// LRM/Symphony features (clauses verified against docs/lrm/, see
+// scripts/lrm_cite_check.py):
+//   transition()   LRM-2023 4.5.8 -- "transition() smooths out piecewise
+//                  constant waveforms"; the analog operator that owns the
+//                  commutation edge here.
+//   `<+`           LRM-2023 5.6, contribution statements.
+//   connect module LRM-2023 7.8 -- "Automatic insertion of connect modules is
+//                  performed when signals and ports with continuous time
+//                  domain and discrete time domain disciplines are connected
+//                  together." That is exactly this module's `ctrl` boundary,
+//                  which is why none is declared by hand.
+//   $error         LRM-2023 9.7.3, the severity system tasks, used by the
+//                  range guard below.
+//   one analog block per module -- a Symphony restriction, NOT the LRM, which
+//                  permits several (see ../../../.claude/skills/verilog-ams/
+//                  symphony_deviations.md row 2 for the text and the evidence).
+//
+// `ctrl` is a plain digital `wire`; Symphony's
 // automatic D2A connect module supplies its resolved real value where the
 // `ctrl === 1` comparison and transition() call need one, so no
 // project-specific connect module is instantiated here. transition()'s first
