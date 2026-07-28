@@ -46,7 +46,7 @@ latches at `x` (a net can't be seeded).
 
 ## 2026-07-03 (final) — REVISE parameters.md, generic_switch.vams — guard block is plain `initial`, not `analog`
 Symphony accepts exactly one `analog` block per module (in tension with
-VAMS-2023 §6.2, which permits multiple — another tool restriction, not a spec
+LRM-2023 §6.2, which permits multiple — another tool restriction, not a spec
 rule, same pattern as the ANSI-header `from` finding). Moved the parameter
 guard out of the `analog` block entirely into a plain digital `initial`
 block, which has no such restriction and works identically for elaboration-
@@ -78,7 +78,7 @@ elaboration-time `from (...)` bounding via a `_PARAM.vams` file spliced inside
 below, since override-binding reliability is specifically a sub-module
 concern. Also confirmed a `_PARAM.vams` file's comma-chained,
 semicolon-free parameter list only parses spliced inside `#( ... )` — moving
-the same `` `include`` into a module body does not parse (VAMS-2023 Annex A.2:
+the same `` `include`` into a module body does not parse (LRM-2023 Annex A.2:
 module-body parameter declarations each need their own terminating `;`,
 that's not the grammar rule this file's shape depends on). See
 `pitfalls/parameters.md`'s two 2026-07-03 entries.
@@ -88,7 +88,7 @@ that's not the grammar rule this file's shape depends on). See
 never fed an equation, pure traceability dead weight). Real Symphony
 elaboration of `from (0:inf)` inside an ANSI `#( ... )` parameter port list
 failed (`received keyword 'from' while expecting ')'`); traced against
-VAMS-2023 Annex A.2 grammar and confirmed the LRM draws no distinction between
+LRM-2023 Annex A.2 grammar and confirmed the LRM draws no distinction between
 ANSI-header and body-level parameter positions for `value_range` — this is a
 Symphony ADMS nonconformance, not a spec rule. New convention: ANSI headers
 stay bare (no `from`/`exclude`), ranges enforced at runtime via an

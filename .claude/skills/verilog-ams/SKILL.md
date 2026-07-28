@@ -43,6 +43,11 @@ there, so there is no excuse for an unverified LRM claim.
   paraphrases can't.
 
 ## Discipline decision table
+**All of these are standard** — LRM-2023 Annex D §D.1 defines them, and they
+arrive via `` `include "disciplines.vams"``. None is a house addition; never
+redeclare one. `src/disciplines/` is for project-specific disciplines only and
+is currently empty (see its README).
+
 | Domain            | Discipline/type | Access    | Use when                              |
 |-------------------|-----------------|-----------|---------------------------------------|
 | Electrical node   | `electrical`    | V, I      | Conservative KCL/KVL nodes, real pins |

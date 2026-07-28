@@ -1,7 +1,8 @@
 # modelingAMs
 
 Verilog-AMS behavioral model library for analog/mixed-signal blocks, targeting
-**Siemens Questa ADMS / Symphony** (Verilog-AMS LRM 2.4).
+**Siemens Questa ADMS / Symphony** (Accellera Std VAMS-2023; the normative text
+is committed under `docs/lrm/`).
 
 ## Scope
 Three stages per block, and nothing downstream:
@@ -11,7 +12,8 @@ Three stages per block, and nothing downstream:
 Testbenches, driver modules, analysis setups, and verification are out of scope.
 
 ## Layout
-- `src/disciplines/` — shared `disciplines.vams` (single source of discipline truth)
+- `src/disciplines/` — project-specific disciplines only; currently empty, since
+  every discipline this library uses is standard (LRM-2023 Annex D §D.1)
 - `src/models/analog/` — op-amps, LDOs, filters (conservative electrical)
 - `src/models/converters/` — ADC/DAC, PLL (mixed-signal)
 - `src/models/sensors/` — transducers (physical-domain -> electrical)
@@ -28,5 +30,5 @@ so the starting point improves over time.
 
 ## Conventions
 - Model file == module name; stimulus plan is `stimuli/<block>.md`.
-- Never redeclare a discipline outside `src/disciplines/disciplines.vams`.
+- Never declare a discipline or nature the standard already defines (Annex D §D.1).
 - Every parameter range-guarded; every discontinuity smoothed for the Newton solver.

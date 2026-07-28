@@ -13,7 +13,8 @@ Checks (E = error, W = warning):
   E realtime      $realtime inside an analog block ($abstime is the analog clock)
   E contrib-ctx   `<+` contribution outside an analog block (e.g. always/initial)
   E delay-analog  `#` delay inside an analog block (delays are digital-only)
-  E discipline    discipline/nature declared outside src/disciplines/disciplines.vams
+  E discipline    discipline/nature declared inside a model (they belong in
+                  src/disciplines/, and only if not already standard)
   E modname       module name != filename stem
   W no-analog     file uses electrical/branch quantities but has no analog block
 
@@ -25,7 +26,7 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-DISCIPLINES_FILE = REPO / "src" / "disciplines" / "disciplines.vams"
+MODELS_DIR = REPO / "src" / "models"
 
 TIMESCALE_RE = re.compile(r"`timescale\s+1\s*ns\s*/\s*1\s*ps")
 CONTRIB_RE = re.compile(r"<\+")
@@ -34,6 +35,15 @@ DISCIPLINE_RE = re.compile(r"^\s*(discipline|nature)\b")
 MODULE_RE = re.compile(r"^\s*module\s+([A-Za-z_]\w*)")
 ANALOG_START_RE = re.compile(r"^\s*analog\b(?!\s+function)")
 QUANTITY_RE = re.compile(r"\b[VI]\s*\(")
+
+
+def in_models(path: Path) -> bool:
+    """True for files under src/models/ (where no discipline may be declared)."""
+    try:
+        path.resolve().relative_to(MODELS_DIR)
+        return True
+    except ValueError:
+        return False
 
 
 def strip_comments(lines):
@@ -110,8 +120,8 @@ def lint(path: Path):
             errors.append((n, "contrib-ctx", "`<+` contribution outside analog block"))
         if DELAY_RE.search(line) and in_analog(idx):
             errors.append((n, "delay-analog", "`#` delay inside analog block"))
-        if DISCIPLINE_RE.match(line) and path.resolve() != DISCIPLINES_FILE:
-            errors.append((n, "discipline", "discipline/nature declared outside disciplines.vams"))
+        if DISCIPLINE_RE.match(line) and in_models(path):
+            errors.append((n, "discipline", "discipline/nature declared inside a model — put it in src/disciplines/"))
 
     if not regions and any(QUANTITY_RE.search(l) for l in lines):
         warnings.append((1, "no-analog", "V()/I() used but no analog block found"))

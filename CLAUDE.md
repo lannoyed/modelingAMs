@@ -4,7 +4,7 @@ Repository guidance for Claude Code. Read this before touching any file.
 
 ## What this repo is
 A library of **Verilog-AMS behavioral models** for analog/mixed-signal blocks,
-targeting **Siemens Questa ADMS / Symphony** (Verilog-AMS LRM 2.4, VHDL-AMS interop
+targeting **Siemens Questa ADMS / Symphony** (Accellera Std VAMS-2023, VHDL-AMS interop
 capable). Each model elaborates cleanly under Symphony's Newton-based mixed-signal
 solver.
 
@@ -25,7 +25,7 @@ plan, not an executable driver.
 ## Repository layout
 ```
 src/
-  disciplines/      Shared disciplines.vams — the single source of discipline truth
+  disciplines/      Project-specific disciplines only — currently empty (see its README)
   models/
     analog/         Op-amps, LDOs, filters (conservative electrical)
     converters/     ADC/DAC, PLL (mixed-signal: sampling + quantization)
@@ -39,7 +39,11 @@ docs/               Per-model strategy notes
 ## Naming conventions
 - Model: `src/models/<class>/<block>.vams`, module name == filename stem.
 - Stimulus plan: `stimuli/<block>.md`.
-- Never redeclare a discipline outside `src/disciplines/disciplines.vams`.
+- Never declare a discipline or nature that LRM-2023 Annex D §D.1 already
+  defines (`electrical`, `voltage`, `current`, `logic`, `thermal`, ...) — they
+  come from the standard `` `include "disciplines.vams"`` header. A genuinely
+  project-specific discipline gets its own file in `src/disciplines/`, named
+  anything but `disciplines.vams`. Enforced by `vams_lint.py` (`std-discipline`).
 
 ---
 
@@ -74,8 +78,10 @@ docs/               Per-model strategy notes
 - **Solver:** smooth every discontinuity — `transition()`, `slew()`, `laplace_*`, and
   `$discontinuity` where a hard switch is unavoidable. Prefer a smooth blend over a
   hard `if` to help Newton converge.
-- **Tolerances:** declare `abstol` per discipline in `disciplines.vams` and justify the
-  value (current nodes ~1e-12, voltage ~1e-6 as starting points).
+- **Tolerances:** declare and justify `abstol` for any *project-defined* discipline.
+  Standard disciplines inherit Annex D's values and need no local override — those
+  are `` `CURRENT_ABSTOL`` = 1e-12 and `` `VOLTAGE_ABSTOL`` = 1e-6 (LRM-2023 Annex D
+  §D.1), which is where the two starting points quoted here come from.
 - **Connect rules:** state the assumed `connectrules` for every `electrical`<->`logic`
   boundary. Make the connect module explicit when the boundary is bidirectional or
   timing-critical. Never leave a mixed-net boundary implicit.

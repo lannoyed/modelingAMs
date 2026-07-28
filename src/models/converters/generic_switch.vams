@@ -43,6 +43,7 @@
 // output-impedance corner of a converter, not for gate-drive or
 // charge-injection studies.
 
+`timescale 1ns / 1ps
 `include "disciplines.vams"
 `include "constants.vams"
 

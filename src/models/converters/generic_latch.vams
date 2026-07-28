@@ -72,6 +72,7 @@
 // resolved level). Input thresholds/hysteresis are owned by the A2D connect
 // module at any analog boundary, not here.
 
+`timescale 1ns / 1ps
 `include "disciplines.vams"
 
 module generic_latch #(
