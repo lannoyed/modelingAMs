@@ -31,11 +31,12 @@ complete, self-sufficient parameter set. A `generic_*` model has the opposite
 problem: its values always arrive from the parent's overrides, so owning a
 defaults file would only duplicate them.
 
-The `_top` suffix is **retired**. It described only the terminal block, but a
-SPICE-facing model's own sub-blocks face the same substitution boundary and
-follow the same rules — so the useful line is `generic_*` vs. everything else,
-and that is what the name now carries. (`generic_*` models live under
-`src/models/`; the naming, not the directory, is what decides the strategy.)
+The `_top` suffix **no longer decides anything**. It described only the terminal
+block, but a SPICE-facing model's own sub-blocks face the same substitution
+boundary and follow the same rules — so the useful line is `generic_*` vs.
+everything else. Keeping `_top` on a block that genuinely is the top of its
+model is fine as documentation (`sc_tripler_top` still carries it); just never
+read a strategy out of it. Only the `generic_` prefix does that.
 
 ### Non-`generic_*` (SPICE-facing): `_PARAM.vams`, `;`-terminated, in the body
 ```verilog
@@ -471,9 +472,15 @@ derivative is zero), so it needs `transition()` or `$discontinuity` before
 reaching a contribution; and the value can change behind the model's back.
 Plain parameters stay the default.
 
-**Repo state after this entry.** `generic_switch` matches the `generic_*` rules
-(bare ANSI header, `initial` guard) except that its ports are declared in the
-header rather than the body. `sc_tripler_top` and `sc_tripler_top_PARAM.vams`
-predate the convention on all three counts — `_top` name, comma-chained PARAM
-file, `` `include`` inside `#( ... )`. Converting them is mechanical and has not
-been done yet.
+**Repo state after this entry.** `sc_tripler_top` and
+`sc_tripler_top_PARAM.vams` are converted: non-ANSI port list with `inout`/
+`input`/`electrical` declarations in the body, `;`-terminated PARAM file
+`` `include``d after them, `from (0:inf)` kept on every line. Its name keeps the
+`_top` suffix — harmless, and it is the top of that model; what decides its
+strategy is that it is not `generic_*`. The conversion also removed an
+ANSI-ports-plus-body-`electrical` mix that sat awkwardly against LRM-2023 §6.2
+("Ports declared in the list of port declarations shall not be redeclared within
+the body of the module") — non-ANSI ports make the body declarations the
+required form rather than a second declaration. `generic_switch` still declares
+its ports that way and is worth the same treatment; its parameter handling
+already matches the `generic_*` rules and its guard is deliberately untouched.
