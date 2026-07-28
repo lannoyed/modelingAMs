@@ -22,7 +22,7 @@ cd "$(dirname "$0")/.."
 FAST=0
 [ "$1" = "--fast" ] && FAST=1
 
-TOTAL=6
+TOTAL=7
 STEP=0
 N_SKIPPED=0
 SKIPPED=""
@@ -45,6 +45,9 @@ python3 scripts/vams_lint.py
 
 step "vams_lint --docs (the skeletons embedded in the skill)"
 python3 scripts/vams_lint.py --docs
+
+step "check_artifacts (every model has a STRATEGY note and a STIMULI plan)"
+python3 scripts/check_artifacts.py
 
 step "lrm_cite_check (every LRM citation and quote)"
 python3 scripts/lrm_cite_check.py --self-test

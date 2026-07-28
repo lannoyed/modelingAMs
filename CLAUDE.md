@@ -31,14 +31,17 @@ src/
     converters/     ADC/DAC, PLL (mixed-signal: sampling + quantization)
     sensors/        Transducers (physical-domain -> electrical)
 stimuli/            Stimulus-plan reports: <block>.md (sequences, corners, ranges)
-docs/               Per-model strategy notes
+docs/
+  models/           STRATEGY notes: <block>.md (one per model, stage 1 of the contract)
+  lrm/              The normative LRM text, verbatim and greppable
 .claude/
   skills/verilog-ams/  The modeling skill (patterns, pitfalls, self-upgrade loop)
 ```
 
 ## Naming conventions
 - Model: `src/models/<class>/<block>.vams`, module name == filename stem.
-- Stimulus plan: `stimuli/<block>.md`.
+- Strategy note: `docs/models/<block>.md`. Stimulus plan: `stimuli/<block>.md`.
+  Both are required for every model — `scripts/check_artifacts.py` fails without them.
 - **Ports:** name them in the module's port list; declare direction and discipline
   in the **body**, so each port is declared exactly once (LRM-2023 §6.2). Parameters
   stay in an ANSI `#( ... )` header — the two styles are independent, and this repo
@@ -103,9 +106,14 @@ docs/               Per-model strategy notes
 ---
 
 ## Output contract (produce all three, in order)
+Each stage leaves a file. All three are checked by `scripts/check_artifacts.py`.
+
 1. **STRATEGY** — intent; conservation vs. signal-flow per port; analog/digital split;
    sub-model composition; which design pattern applies and why; connect-rule
-   assumptions. For large models, post STRATEGY and wait for approval before code.
+   assumptions; and **rejected alternatives** — the section that pays off in six
+   months, because a model records what it does and nothing else records what it
+   deliberately does not do. Save to `docs/models/<block>.md`. For large models,
+   post STRATEGY and wait for approval before code.
 2. **IMPLEMENTATION** — the `.vams` module: header docstring (purpose, the "why",
    LRM/Symphony features used, limitations); ports (name/direction/discipline);
    parameters (name, unit, default, range guard, meaning); the `analog` block;

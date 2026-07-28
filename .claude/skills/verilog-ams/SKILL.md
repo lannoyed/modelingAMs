@@ -28,11 +28,16 @@ No testbenches, no driver modules, no analysis setups, no verification. See CLAU
    before emitting it. "Not in a vetted skeleton" is an objective test;
    "when uncertain" is not, and uncertainty is exactly the signal that fails
    quietly.
-5. Produce STRATEGY, IMPLEMENTATION, STIMULI.
+5. Produce STRATEGY (`docs/models/<block>.md`), IMPLEMENTATION
+   (`src/models/<class>/<block>.vams`), STIMULI (`stimuli/<block>.md`). All three
+   are files, and `scripts/check_artifacts.py` fails if any is missing — the
+   strategy note was the stage that used to evaporate into the chat transcript.
 6. Check what you emitted and fix every error before presenting:
    - `python3 scripts/vams_lint.py <file>.vams` — structural rules
    - `python3 scripts/lrm_cite_check.py <file>.vams` — every LRM citation and
      quote you wrote actually says that, in that clause
+   - `python3 scripts/vams_lint.py --docs` — if you touched a skeleton in this
+     skill, the same structural rules apply to it
    - `sh scripts/check_all.sh` before handing the work over — there is no CI,
      so this is the whole enforcement story
 7. Emit a SKILL-UPDATE candidate (protocol below).
