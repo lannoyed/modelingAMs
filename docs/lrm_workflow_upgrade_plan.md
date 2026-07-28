@@ -1,8 +1,12 @@
 # Implementation plan — workflow upgrade after the LRM landed
 
-Status: **proposed, not started.** Date: 2026-07-28.
-Scope: repo tooling, `CLAUDE.md`, and `.claude/skills/verilog-ams/`. No model
-physics changes except three one-line `` `timescale`` fixes (item I3).
+Status: **approved, not started.** Date: 2026-07-28.
+Maintainer decisions D1–D4 folded in (§7); no open questions remain.
+
+Scope: repo tooling, `CLAUDE.md`, and `.claude/skills/verilog-ams/`. Two
+exceptions touch `src/`: three one-line `` `timescale`` fixes (item I3) and the
+deletion of `src/disciplines/disciplines.vams` (item H). **No model physics
+changes** — item E rewrites header docstrings only.
 
 ---
 
@@ -51,9 +55,10 @@ items they touch.
 | F3 | LRM text is hard-wrapped with soft hyphens (`parame-\nters`, `signifi-\ncant`) and layout spacing. | Quote matching must normalize whitespace *and* de-hyphenate across line breaks, or every multi-line quote fails. |
 | F4 | Two citation styles coexist: `VAMS-2023 §6.2` (×2) and `LRM-2023 §5.6.1` (×2), while `docs/lrm/README.md` mandates the latter. | The checker needs one canonical form; item I1 normalizes first. |
 | F5 | Six files still reference LRM "2.4" / 2014 numbering: root `README.md`, `CLAUDE.md`, `docs/lrm/README.md`, `docs/lrm/INDEX.md`, `CHANGELOG.md`, `pitfalls/parameters.md`. | Item I2. Some are legitimate historical mentions; each needs a judgement call, not a blind sed. |
-| F6 | `scripts/vams_lint.py` reports 3 errors: `generic_latch.vams`, `generic_switch.vams`, `sc_tripler_top.vams` all missing `` `timescale 1ns / 1ps``. | Item I3. Must be zero before item C can gate CI. |
+| F6 | `scripts/vams_lint.py` reports 3 errors: `generic_latch.vams`, `generic_switch.vams`, `sc_tripler_top.vams` all missing `` `timescale 1ns / 1ps``. | Item I3. Must be zero before item C's runner is worth running. |
 | F7 | **`src/disciplines/disciplines.vams` redeclares two standard disciplines.** It `` `include``s the standard `disciplines.vams`, then declares `discipline voltage` and `discipline current` — both of which Annex D §D.1 already defines, with identical bodies (`potential Voltage;` / `flow Current;`). | A live bug, found while validating item H's premise. See §4.H. |
 | F8 | No repo-local discipline declares an `abstol`, though `CLAUDE.md`'s Symphony ground rules require it and justify per-discipline values. The standard disciplines get theirs from Annex D's `` `CURRENT_ABSTOL``/`` `VOLTAGE_ABSTOL`` macros. | Once F7 is resolved the requirement is satisfied by inheritance, but the ground rule's wording should say so. Folded into item H. |
+| F9 | `src/disciplines/disciplines.vams` **shares its filename with the standard header it includes** — its first directive is `` `include "disciplines.vams"``. Tools that search the including file's own directory first resolve that to itself. | Latent, tool-dependent, and **unreproduced** — this repo has no recorded compile of it, so by item D's own evidence rule it is a hypothesis, not a defect. It matters anyway: once F7's declarations are removed, that self-include is the only line left. See §4.H. |
 
 ---
 
@@ -73,7 +78,11 @@ unverified claims, and nothing currently checks that it worked.
 
 **Design.**
 - Scan `.claude/skills/**/*.md`, `docs/**/*.md`, `CLAUDE.md`, `README.md`, and
-  `src/**/*.vams` header comments.
+  `src/**/*.vams` header comments. **`CHANGELOG.md` is excluded outright**
+  (decision D4) — it is an append-only historical record, and a checker with no
+  authority over it cannot pressure anyone into "fixing" a past entry. Its
+  citation-style normalization under I1 is a one-time manual edit, not an
+  ongoing obligation. Hard-code the exclusion rather than leaving it to a glob.
 - Find citations matching `LRM-2023 §<clause>` (canonical form per F4).
 - For each, resolve the clause through the heading map — **not** through
   filename (F2) — to its owning clause file.
@@ -138,7 +147,13 @@ one command, item A's gate is cheap to satisfy instead of annoying.
 `laplace_zd`, `driver_update` each return the defining clause as the first hit.
 Output pastes into a skill file and passes item A unmodified.
 
-#### C. `lrm_convert.py --check` + CI (S)
+#### C. `lrm_convert.py --check` + a local check runner (S)
+
+> **Decision D2: no GitHub Actions for now.** The `--check` mode and the runner
+> script below are the deliverable; wiring them to CI is deferred. Everything
+> here is written so that adding a workflow later is a five-line file that calls
+> `scripts/check_all.sh` — no rework.
+
 
 **Goal.** Guarantee `docs/lrm/` stays a pure function of the PDF. Its whole
 value is that no LLM is in the loop; a hand-edited "clarification" inside a
@@ -146,25 +161,35 @@ ground-truth file would be invisible to review and would poison every citation
 downstream of it — including item A's, which would then cheerfully verify
 against the tampered text.
 
-**Files.** `scripts/lrm_convert.py` (new `--check` flag);
-new `.github/workflows/checks.yml`.
+**Files.** `scripts/lrm_convert.py` (new `--check` flag); new
+`scripts/check_all.sh`.
 
 **Design.** `--check` regenerates into a temp dir and diffs against the
 committed tree (including the `grammar_bnf.txt` copy in the skill), printing
 differing paths and exiting non-zero. Refactor `main()` so the output directory
 is a parameter rather than the module-level `OUT_DIR` constant.
 
-CI workflow, on push and PR:
+`scripts/check_all.sh` runs, in order, stopping at the first failure:
 1. `python3 scripts/vams_lint.py` (needs I3 first — currently 3 errors, F6)
 2. `python3 scripts/lrm_cite_check.py` (needs A, I1)
 3. `python3 scripts/lrm_symbols.py --check` (symbols.tsv not stale)
-4. `python3 scripts/lrm_convert.py --check` — installs `poppler-utils` +
-   `pypdf`; the PDF is committed, so nothing is downloaded.
+4. `python3 scripts/lrm_convert.py --check` — requires `poppler-utils` +
+   `pypdf`; the PDF is committed, so nothing is downloaded. Skipped with a
+   printed notice if either dependency is absent, so steps 1–3 stay usable in a
+   bare container.
 
-Step 4 is the slow one (~442 pages through `pdftotext`). If it drags, gate it on
-changes to the PDF or the converter rather than running it every push.
+Step 4 is the slow one (~442 pages through `pdftotext`) and the only one with
+system dependencies, hence `--fast` to skip it. Steps 1–3 need nothing beyond
+stdlib Python.
 
-**Acceptance.** Green on a clean tree; red when a clause file is edited by hand.
+Without CI, the runner is only as good as the habit of running it. Two cheap
+reinforcements, both optional: name it in `SKILL.md`'s step-5 checklist (item F
+does this anyway), and note it in `CLAUDE.md` as the pre-commit expectation. A
+real `.git/hooks/pre-commit` is deliberately *not* proposed — hooks are
+per-clone, uncommittable, and silently absent for the next person.
+
+**Acceptance.** `check_all.sh` exits 0 on a clean tree and non-zero when a
+clause file is edited by hand. `--fast` exits 0 with `pdftotext` uninstalled.
 
 ### Phase 2 — restructure the skill around the spec/tool split
 
@@ -207,15 +232,37 @@ gains a pointer at the top.
 against the author's memory of it.
 
 **Files.** `CLAUDE.md` (output contract, IMPLEMENTATION bullet);
-`scripts/lrm_cite_check.py` (extend to `.vams` headers); existing model headers,
-retrofitted opportunistically — not a required sweep.
+`scripts/lrm_cite_check.py` (extend to `.vams` headers); **all six existing
+model headers** (decision D3).
 
 **Design.** `CLAUDE.md` already mandates a "LRM/Symphony features used" line.
 Tighten it: each LRM feature named there carries its clause
 (`transition() — LRM-2023 §4.5.x`), each Symphony-specific behavior points at
-its `symphony_deviations.md` row. Item A validates the former. `generic_switch`
-already has a good prose version of this section — it becomes the reference
-once its features carry clause numbers.
+its `symphony_deviations.md` row. Item A validates the former.
+
+**Retrofit scope (D3): a full sweep, not opportunistic.** All six modules —
+`generic_switch`, `generic_latch`, `generic_clkgen`, `generic_sr_nonoverlap`,
+`sc_tripler_top`, `generic_vlim_isource`. (`sc_tripler_top_PARAM.vams` is an
+include fragment, not a module, and is out of scope.) Sequence:
+
+1. `generic_switch` first — its header already has the best prose version of
+   this section, so it sets the format everything else copies.
+2. The two all-digital blocks (`generic_latch`, `generic_clkgen`) next. They
+   are the interesting cases: their citations are mostly *scheduling* clauses
+   and the digital/analog boundary, not analog operators, which will stress the
+   format in a way the analog models won't.
+3. The rest.
+
+Do this as its own commit per model, not one sweeping commit — each header is a
+claim about the standard that a reviewer should be able to check in isolation,
+and a six-file diff of prose changes hides a wrong clause number well.
+
+**Expect the sweep to find errors.** These headers were written before
+`docs/lrm/` existed, so every feature name in them is an unverified recollection
+— that is the whole premise of the quote-or-grep rule. Budget for the retrofit
+turning up at least one claim that does not survive contact with the text, and
+treat each such find as a candidate `symphony_deviations.md` row (item D) or a
+pitfall entry, not just a line edit.
 
 #### F. Grammar-first trigger in `SKILL.md` (S)
 
@@ -257,7 +304,8 @@ header text. Clean on the current tree.
 #### H. Annex D → discipline conformance (M)
 
 **Goal.** Catch redefinition of standard natures/disciplines. **This item
-already has a live catch (F7):**
+already has a live catch (F7), and decision D1 settles what to do about it —
+see "Resolving F7" below.**
 
 `src/disciplines/disciplines.vams` `` `include``s the standard
 `disciplines.vams`, then declares:
@@ -275,16 +323,44 @@ elaboration error depending on how Symphony treats duplicate discipline
 definitions. It reads as project-local truth in `SKILL.md`'s discipline table,
 which is misleading: `voltage` and `current` are standard, not house additions.
 
+**Resolving F7 (decision D1: remove).** Deleting the two redundant declarations
+empties the file — and what remains is F9's self-include, the one line that was
+never doing useful work in the first place. Both readings of "remove it"
+therefore converge on the same end state, which is why this is settled rather
+than an open question: **delete `src/disciplines/disciplines.vams`.** Models
+include the tool-supplied standard header directly, which is the universal
+Verilog-AMS convention and what the file was shadowing.
+
+That deletion touches four things that currently assume the file exists:
+
+| File | Change |
+|------|--------|
+| `CLAUDE.md` | Layout section drops `src/disciplines/`. The naming rule "never redeclare a discipline outside `src/disciplines/disciplines.vams`" becomes the sharper rule the LRM now supports: **never declare a discipline or nature that Annex D §D.1 already defines**; a genuinely project-specific discipline gets its own file *and* a justified `abstol`. |
+| `README.md` | Same two edits (layout bullet, conventions bullet). |
+| `scripts/vams_lint.py` | `DISCIPLINES_FILE` constant and the `discipline` check's exemption for it both go. The check becomes "no `discipline`/`nature` declaration anywhere under `src/models/`", plus the new `std-discipline` check below for any future discipline file. |
+| `SKILL.md` | Discipline table annotates `voltage`/`current` as **standard, Annex D §D.1** — not house additions, which is how the table currently reads. |
+
+Keep `src/disciplines/` as an empty directory with a `.gitkeep` and a one-line
+`README` recording why it is empty, so the next person adding a genuinely
+project-specific discipline lands in the right place with the rule in front of
+them. If a placeholder file is preferred over a directory note, that is a
+one-line revert.
+
 **Files.** New `scripts/lrm_disciplines.py` → `scripts/data/vams_std_disciplines.txt`;
-`scripts/vams_lint.py` gains check `std-discipline`;
-`src/disciplines/disciplines.vams` (fix F7); `SKILL.md` discipline table
-(annotate `voltage`/`current` as standard, from Annex D).
+`scripts/vams_lint.py` gains check `std-discipline`; the four files in the table
+above; `src/disciplines/disciplines.vams` deleted.
 
 **Design.** Extract nature and discipline names (plus each nature's `abstol`)
 from `17_annex_d_normative_standard_definitions.txt` §D.1 into a data file. New
-lint error when `disciplines.vams` declares a name Annex D already defines.
-Resolve F7 by deleting the two redundant declarations and commenting that both
-come from the standard header.
+lint error `std-discipline` on any `discipline`/`nature` declaration whose name
+Annex D already defines, anywhere in the tree.
+
+Note the ordering consequence of D1: once the file is deleted the check has
+nothing left to catch, so it lands as a **regression guard** rather than a bug
+finder. That is the right way round — the bug gets fixed now, and the check
+exists so the next person who reaches for `discipline voltage` is stopped at
+lint time instead of discovering it three models later. Write the check against
+a fixture, not against the live tree.
 
 While here, address F8: no repo discipline declares an `abstol`, though
 `CLAUDE.md` requires it. Once F7 is fixed the requirement is met by inheritance
@@ -302,10 +378,12 @@ extraction as best-effort.
 #### I. Housekeeping the LRM exposed (S)
 
 1. **Unify citation style (F4).** `LRM-2023 §x.y` everywhere, per
-   `docs/lrm/README.md`. Two occurrences of `VAMS-2023 §6.2` in
-   `pitfalls/parameters.md` and `CHANGELOG.md`. The CHANGELOG is a historical
-   record, so change the citation form only — never the surrounding claim.
-   **Do this before item A**, or the checker's first run is noise.
+   `docs/lrm/README.md`. Two occurrences of `VAMS-2023 §6.2`, in
+   `pitfalls/parameters.md` and `CHANGELOG.md`. The `parameters.md` one is
+   load-bearing for item A and must be normalized **before** the checker's
+   first run, or that run is noise. The `CHANGELOG.md` one is outside the scan
+   set (D4) — normalize it for consistency, changing the citation form only and
+   never the surrounding claim, but nothing enforces it and nothing should.
 2. **Re-anchor stale 2.4/2014 references (F5).** Root `README.md`'s
    "Verilog-AMS LRM 2.4" subtitle and `CLAUDE.md`'s equivalent should say
    VAMS-2023, since that is the revision the repo now carries. Mentions inside
@@ -313,7 +391,8 @@ extraction as best-effort.
    stay as-is. Per-file judgement, not a sed.
 3. **Fix the three `` `timescale`` errors (F6).** One line each in
    `generic_latch.vams`, `generic_switch.vams`, `sc_tripler_top.vams`. Blocks
-   item C, since CI cannot gate on a linter that is already red.
+   item C, since a check runner is worthless against a linter that is already
+   red — the first failure trains everyone to ignore it.
 
 ---
 
@@ -323,27 +402,33 @@ extraction as best-effort.
 I1 (citation style) ──┐
 I3 (timescale)  ──────┼──> B1 (lrm_lib) ──> B2/B3 (symbols, lookup)
                       │         │
-                      │         └────────> A (cite_check) ──> C (CI)
-                      │                          ↑
+H-fix (delete         │         └────────> A (cite_check) ──> C (check_all.sh)
+ disciplines.vams) ───┘                          ↑
 F (SKILL.md v2.3) <── D (deviations) ────────────┘
-                                E (header citations) ──> (A extension)
-G, H (annex-derived lint) ─────────────────────────────> C
+                                E (header retrofit, 6 models) ──> (A extension)
+G, H-check (annex-derived lint) ───────────────────────────────> C
 ```
+
+Item H now splits: **H-fix** (delete the file + the four dependent edits, D1) is
+a step-1 bug fix, while **H-check** (the `std-discipline` lint rule) is a
+regression guard that can land any time after it. They were one item when the
+fix direction was undecided; D1 decouples them.
 
 Practical sequence:
 
 | Step | Items | Why here |
 |------|-------|----------|
-| 1 | I1, I3 | Cheap; unblock A and C. Do not build a gate against a dirty tree. |
+| 1 | I1, I3, **H-fix** | Cheap, and all three are prerequisites for a runner that is green from day one. H-fix is a live bug with an approved direction — no reason it waits behind tooling. |
 | 2 | B1 | Shared resolution layer; A depends on it. |
 | 3 | A, B2, B3 | The core pair — grounding becomes both cheap and checked. |
 | 4 | D, F | Text reorganization, no new machinery, targets the documented failure mode. |
-| 5 | E | Small, but only worth it once A can validate it. |
-| 6 | G, H | Independent; H carries the F7 fix, so pull it forward if that bug matters more than its lint check. |
-| 7 | C | Last: gates everything above, so everything above must be green. |
+| 5 | E | The six-model retrofit. Deliberately after A, so each header is validated as it is written rather than swept later. |
+| 6 | G, H-check | Independent regression guards. |
+| 7 | C | Last: it runs everything above, so everything above must be green. |
 
 Steps 1–3 are the ones that change day-to-day behavior. If the plan stalls
-after step 3, it has still delivered most of its value.
+after step 3, it has still delivered most of its value — and step 1 alone
+already removes a live bug and a red linter.
 
 ## 6. Risks
 
@@ -351,22 +436,23 @@ after step 3, it has still delivered most of its value.
 |------|-----------|
 | Checker false positives get the gate disabled | Aggressive normalization (F3); only quoted text is checked; permissive first, tighten later |
 | Clause attribution silently wrong (F2) | Resolve via heading map, never filename; `quote-in-wrong-clause` is a distinct diagnostic; fixtures cover it |
-| `symbols.tsv` goes stale against `docs/lrm/` | `--check` mode in CI (C, step 3) |
-| CI runtime dominated by re-converting 442 pages | Gate step 4 on PDF/converter changes if it drags |
-| Annex D parsing brittle (`` `ifdef`` blocks) | Names first, `abstol` best-effort; H is the lowest-priority item for a reason |
+| `symbols.tsv` goes stale against `docs/lrm/` | `--check` mode, run by `check_all.sh` (C, step 3) |
+| **Nothing runs the checks** — the main cost of D2 | `check_all.sh` named in `SKILL.md` step 5 and `CLAUDE.md`; steps 1–3 are stdlib-only so there is no setup excuse; adding a workflow later is a five-line file |
+| Annex D parsing brittle (`` `ifdef`` blocks) | Names first, `abstol` best-effort; H-check is the lowest-priority item for a reason |
+| Six-model retrofit (E) turns into a rubber-stamp sweep | One commit per model; expect and act on the claims that fail verification rather than editing prose to match them |
+| Deleting `disciplines.vams` breaks a compile in a way this repo cannot see | The repo has no compile step, so this is unverifiable here either way — but the deletion removes a *self-shadowing* file (F9), which is more likely to have been the breakage than the fix. Flag it in the commit message so it is the first suspect if Symphony complains. |
 | Scope creep back toward verification | §2 non-goals are binding; three stages stay three |
 
-## 7. Open decisions for the maintainer
+## 7. Decisions (settled 2026-07-28)
 
-1. **F7 fix direction.** Delete the redundant `voltage`/`current` declarations
-   (recommended — they are byte-identical to Annex D), or keep them with a
-   comment explaining why the local copy exists?
-2. **CI availability.** Item C assumes GitHub Actions is acceptable on this
-   repo. If not, the same three commands work as a `pre-commit` hook, minus the
-   PDF-reconversion step.
-3. **Retrofit depth for item E.** Add clause citations to all six existing
-   models, or only to models touched from here on? Recommendation: the latter —
-   `generic_switch` first, as the reference.
-4. **Whether `CHANGELOG.md` is in item A's scan set.** It is historical record;
-   a past entry's quote should not be silently "fixed." Recommendation: scan it,
-   but treat findings there as warnings rather than errors.
+All four open questions from the first draft are answered; they are folded into
+the items above and recorded here so the reasoning is not lost.
+
+| # | Question | Decision | Where it lands |
+|---|----------|----------|----------------|
+| D1 | F7 fix direction | **Remove.** Deleting the redundant declarations empties the file, and its last remaining line is F9's self-include — so the file goes, not just the declarations. Both readings converge. | §4.H "Resolving F7" + the four dependent edits |
+| D2 | CI availability | **No GitHub Actions for now.** `--check` modes still built; a `scripts/check_all.sh` runner replaces the workflow. Adding CI later is a five-line file. | §4.C |
+| D3 | Retrofit depth for E | **Full retrofit** of all six existing models, `generic_switch` first as the format reference, one commit per model. | §4.E |
+| D4 | `CHANGELOG.md` in A's scan set | **Excluded outright** — not warnings, not scanned. It is append-only history; a checker with no authority over it cannot pressure anyone into rewriting a past entry. | §4.A, §4.I1 |
+
+No open questions remain. The plan is executable as written.
