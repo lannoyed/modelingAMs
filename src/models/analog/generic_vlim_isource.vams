@@ -110,9 +110,10 @@ module generic_vlim_isource #(
     parameter real trise       = 1e-9,   // enable turn-on edge [s]; must be > 0
     parameter real tfall       = 1e-9    // enable turn-off edge [s]; must be > 0
 ) (
-    inout p, n,
-    input wire en
+    p, n, en
 );
+  inout p, n;
+  input wire en;
   electrical p, n;
 
   // Parameter-time constants: computed once at elaboration, never per analog step.

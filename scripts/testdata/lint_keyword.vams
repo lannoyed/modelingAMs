@@ -5,7 +5,8 @@
 module lint_keyword #(
     parameter real from = 1.0
 ) (
-    inout p, n
+    p, n
 );
+    inout p, n;
     real inf;
 endmodule

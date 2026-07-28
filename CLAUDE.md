@@ -39,6 +39,10 @@ docs/               Per-model strategy notes
 ## Naming conventions
 - Model: `src/models/<class>/<block>.vams`, module name == filename stem.
 - Stimulus plan: `stimuli/<block>.md`.
+- **Ports:** name them in the module's port list; declare direction and discipline
+  in the **body**, so each port is declared exactly once (LRM-2023 §6.2). Parameters
+  stay in an ANSI `#( ... )` header — the two styles are independent, and this repo
+  uses non-ANSI ports with ANSI parameters. Enforced by `vams_lint.py` (`ports`).
 - Never declare a discipline or nature that LRM-2023 Annex D §D.1 already
   defines (`electrical`, `voltage`, `current`, `logic`, `thermal`, ...) — they
   come from the standard `` `include "disciplines.vams"`` header. A genuinely
@@ -82,9 +86,15 @@ docs/               Per-model strategy notes
   Standard disciplines inherit Annex D's values and need no local override — those
   are `` `CURRENT_ABSTOL`` = 1e-12 and `` `VOLTAGE_ABSTOL`` = 1e-6 (LRM-2023 Annex D
   §D.1), which is where the two starting points quoted here come from.
-- **Connect rules:** state the assumed `connectrules` for every `electrical`<->`logic`
-  boundary. Make the connect module explicit when the boundary is bidirectional or
-  timing-critical. Never leave a mixed-net boundary implicit.
+- **Connect rules:** default to Symphony's automatic A2D/D2A/A2R/R2A connect modules
+  at every `electrical`<->`wire` boundary — digital control/data is a plain `wire`,
+  never the `logic` discipline. Get the finite edge Newton needs by calling
+  `transition(wire_sig, 0, trise, tfall)` inside the *receiving* analog block, at the
+  point of use. Hand-declare a connect module only for a need the automatic one
+  genuinely cannot meet, and say what that need is. (Revised 2026-07-28; the earlier
+  "state `connectrules` for every boundary, make the CM explicit when timing-critical"
+  rule was superseded on 2026-07-01 in `pitfalls/connect_rules.md` and survived here
+  for four weeks — see that file for the reasoning.)
 - **Contributions:** `<+` only inside `analog begin...end`. Never contribute from an
   `always`/`initial` block.
 - **Interop:** for blocks beside VHDL-AMS, keep boundary port disciplines standard and
@@ -98,7 +108,7 @@ docs/               Per-model strategy notes
    assumptions. For large models, post STRATEGY and wait for approval before code.
 2. **IMPLEMENTATION** — the `.vams` module: header docstring (purpose, the "why",
    LRM/Symphony features used, limitations); ports (name/direction/discipline);
-   parameters (name, unit, default, range guard, meaning); named `analog` block;
+   parameters (name, unit, default, range guard, meaning); the `analog` block;
    contributions via `<+`; physics/intent comments.
 3. **STIMULI** — a written report of what to drive the model with: input sequences
    (e.g., DC sweep range, step edges, PWL shape), corners/parameter settings to

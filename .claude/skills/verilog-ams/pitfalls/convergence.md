@@ -10,8 +10,12 @@
   argument with a smooth floor before the operation.
 - **Missing `$discontinuity`** when a switch is unavoidable (diode regions) ->
   announce it with `$discontinuity(0)` so the solver re-evaluates.
-- **abstol too tight/loose** -> set per discipline in disciplines.vams; current nodes
-  ~1e-12, voltage ~1e-6. Justify the number.
+- **abstol too tight/loose** -> the standard disciplines inherit Annex D's values
+  (`` `CURRENT_ABSTOL`` 1e-12, `` `VOLTAGE_ABSTOL`` 1e-6) and need no local override.
+  Setting one means *declaring a project-specific discipline* in `src/disciplines/`,
+  with the number justified there. **Never redeclare a standard discipline to retune
+  its abstol** — that is a lint error (`std-discipline`), and the repo-local
+  `disciplines.vams` that used to do it was deleted on 2026-07-28.
 - **Instant transitions on logic->analog** -> call `transition(wire_signal, 0, trise,
   tfall)` directly on the digital `wire` inside the receiving analog block (relying
   on Symphony's automatic D2A conversion) rather than a hard 0/1 step. See the

@@ -61,10 +61,14 @@
 // gross error below; the "comfortably smaller" margin is a stimulus concern,
 // see stimuli/generic_sr_nonoverlap.md).
 //
-// Range guards: reusable sub-module (instantiated with per-instance overrides),
-// so bare ANSI header (no `from`/`exclude`) for reliable Symphony override
-// binding, with a runtime `$error` guard in a plain `initial` block -- same
-// convention as generic_switch / generic_clkgen (see pitfalls/parameters.md).
+// Range guards: this module is `generic_*` -- its values arrive as overrides
+// from an instantiating model, never from a SPICE netlist, which is what
+// decides the parameter strategy. Bare ANSI header, no `from`/`exclude`
+// (Symphony rejects a `value_range` inside `#( ... )`, symphony_deviations.md
+// row 1), with a runtime `$error` guard in a plain `initial` block -- `$error`
+// prints and the run continues (LRM-2023 9.7.3). Same convention as
+// generic_switch / generic_clkgen; see pitfalls/parameters.md's
+// `generic_*`-vs-not convention.
 //
 // Limitations: symmetric dead time on both edges (one `tnov`, not separate
 // rise/fall), ideal gates (no per-gate propagation asymmetry), no metastability
@@ -77,10 +81,11 @@
 module generic_sr_nonoverlap #(
     parameter real tnov = 1.0      // non-overlap dead time [ns] (== `timescale unit); must be > 0
 ) (
-    input  clk,                    // reference clock (digital wire)
-    output phi1,                   // phase 1: high while clk is low
-    output phi2                    // phase 2: high while clk is high
+    clk, phi1, phi2
 );
+    input  clk;                    // reference clock (digital wire)
+    output phi1;                   // phase 1: high while clk is low
+    output phi2;                   // phase 2: high while clk is high
     wire clk, phi1, phi2;
     wire clk_b;
 

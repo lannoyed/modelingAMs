@@ -118,6 +118,21 @@ When the user accepts it:
 4. If the delta states an LRM rule, it must include the verbatim quote and
    clause/revision (quote-or-grep rule above); if it is mechanically
    checkable, also propose the check for `scripts/vams_lint.py`.
+5. **Sweep the supersession.** A rule does not live in one file. If the delta
+   retires a rule, grep the whole repo for the retired wording and update every
+   site, then list the files touched on a `SUPERSEDES:` line in the CHANGELOG
+   entry. Check these three explicitly, because the 2026-07-28 round missed all
+   of them:
+   - `CLAUDE.md` — it is in context on *every* turn, so a stale rule here
+     outranks the corrected one in a pitfall file that is only read at step 3.
+   - `README.md` — the repo's outward-facing statement of the same rules.
+   - `src/models/**` **header docstrings** — model headers paraphrase the rules
+     they follow, and `lrm_cite_check.py` cannot see paraphrase. Four headers
+     were still citing the retired `_top`-vs-sub-module convention, and four
+     still claimed `$error` halts the run, weeks after both were corrected.
+6. **Record what the delta leaves undone** in `docs/BACKLOG.md`, not in a
+   sentence at the bottom of a changelog entry. That is where the port-style
+   conversion sat, unfound, until it was swept up by a later audit.
 
 Each conversation compounds: models start from vetted skeletons that grow richer over
 time instead of a blank page.

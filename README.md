@@ -39,6 +39,7 @@ Python; step 5 needs `pypdf` + `poppler-utils` and skips itself with a notice.
 | Script | Proves |
 |--------|--------|
 | `vams_lint.py` | Structural rules from CLAUDE.md hold in every model |
+| `vams_lint.py --docs` | The same rules hold in the skeletons embedded in the skill's Markdown |
 | `lrm_cite_check.py` | Every LRM citation and quoted span in the repo really says that, in that clause |
 | `lrm_symbols.py --check` | The symbol index matches `docs/lrm/` |
 | `lrm_annex_data.py --check` | The linter's keyword/discipline data matches Annexes B and D |
@@ -51,4 +52,6 @@ Looking something up in the standard:
 ## Conventions
 - Model file == module name; stimulus plan is `stimuli/<block>.md`.
 - Never declare a discipline or nature the standard already defines (Annex D §D.1).
+- Ports named in the port list, direction and discipline declared in the body;
+  parameters in an ANSI `#( ... )` header.
 - Every parameter range-guarded; every discontinuity smoothed for the Newton solver.

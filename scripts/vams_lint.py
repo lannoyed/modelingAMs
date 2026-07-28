@@ -17,6 +17,10 @@ Checks (E = error, W = warning):
   E discipline    discipline/nature declared inside a model (they belong in
                   src/disciplines/, and only if not already standard)
   E modname       module name != filename stem
+  E ports         direction keyword in the module's port list (ANSI ports). This
+                  repo declares ports by name in the list and gives direction and
+                  discipline in the body, so a port is declared exactly once
+                  (LRM-2023 §6.2). The ANSI *parameter* list #( ... ) is fine.
   E keyword       declared identifier collides with a reserved keyword (Annex B)
   E std-discipline redeclares a nature/discipline the standard defines (Annex D)
   W no-analog     V()/I() used outside every analog and procedural block (a
@@ -69,6 +73,7 @@ DECL_NAME_RE = re.compile(
 MODULE_RE = re.compile(r"^\s*module\s+([A-Za-z_]\w*)")
 ANALOG_START_RE = re.compile(r"^\s*analog\b(?!\s+function)")
 PROC_START_RE = re.compile(r"^\s*(always|initial)\b")
+DIRECTION_RE = re.compile(r"\b(input|output|inout)\b")
 QUANTITY_RE = re.compile(r"\b[VI]\s*\(")
 
 # --docs mode: Verilog embedded in Markdown.
@@ -100,6 +105,44 @@ def declared_names(line: str):
         chunk = re.sub(r"\[[^\]]*\]", "", chunk).strip()
         if re.fullmatch(r"[A-Za-z_]\w*", chunk):
             yield chunk
+
+
+def paren_groups(text: str):
+    """Top-level balanced (...) groups as (open_index, inner_text)."""
+    groups, depth, start = [], 0, None
+    for i, ch in enumerate(text):
+        if ch == "(":
+            if depth == 0:
+                start = i
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0 and start is not None:
+                groups.append((start, text[start + 1:i]))
+                start = None
+    return groups
+
+
+def port_list(lines, module_idx: int):
+    """The module's port-list text, or None.
+
+    The header runs from `module` to the `;` that closes it at paren depth 0.
+    Within it, a group preceded by `#` is the parameter port list; the other one
+    is the ports. Separating them by that `#` is what lets this repo keep ANSI
+    parameters while rejecting ANSI ports.
+    """
+    buf, depth = [], 0
+    for line in lines[module_idx:]:
+        buf.append(line)
+        depth += line.count("(") - line.count(")")
+        if depth == 0 and ";" in line:
+            break
+    header = "\n".join(buf)
+    for start, inner in paren_groups(header):
+        if header[:start].rstrip().endswith("#"):
+            continue
+        return inner
+    return None
 
 
 def in_models(path: Path) -> bool:
@@ -175,6 +218,11 @@ def lint(path: Path, raw: list[str] | None = None, suppress: frozenset = frozens
         if "timescale" not in suppress and not any(
                 TIMESCALE_RE.search(l) for l in lines[: module_line + 1]):
             errors.append((1, "timescale", "no `timescale 1ns / 1ps before module declaration"))
+        ports = port_list(lines, module_line)
+        if ports and DIRECTION_RE.search(ports):
+            errors.append((module_line + 1, "ports",
+                           "direction keyword in the port list — name the ports here "
+                           "and declare direction/discipline in the body (LRM-2023 §6.2)"))
         name = MODULE_RE.match(lines[module_line]).group(1)
         if "modname" not in suppress and name != path.stem:
             errors.append((module_line + 1, "modname", f"module '{name}' != filename stem '{path.stem}'"))
@@ -280,6 +328,7 @@ def self_test() -> int:
     expected = {
         "lint_std_discipline.vams": {"std-discipline"},
         "lint_keyword.vams": {"keyword"},
+        "lint_ports.vams": {"ports"},
     }
     doc_expected = {
         "lint_doc_fence.md": {"untagged-fragment", "realtime"},

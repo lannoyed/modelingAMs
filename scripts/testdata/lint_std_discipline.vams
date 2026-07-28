@@ -8,5 +8,6 @@ discipline voltage
   potential Voltage;
 enddiscipline
 
-module lint_std_discipline (inout p);
+module lint_std_discipline (p);
+  inout p;
 endmodule

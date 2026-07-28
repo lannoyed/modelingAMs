@@ -42,18 +42,25 @@
 // same stress-tier intent through parameter naming (ron_tier1/2/3) or a
 // comment at the instantiation site instead of a carried-but-unused port.
 //
-// Range guards: this is a sub-module (instantiated with per-instance
-// overrides, e.g. by sc_tripler_top), so its ANSI header stays bare -- no
-// `from`/`exclude` -- to keep those overrides binding reliably at Symphony
-// elaboration (see pitfalls/parameters.md's `_top`-vs-sub-module convention).
-// Ranges are checked at runtime instead, in a plain `initial` block kept
-// separate from the module's one `analog` block (Symphony accepts exactly
-// one `analog` block per module; ordinary `initial` blocks are unrestricted,
-// so the guard lives there instead of nested inside the analog block via
-// @(initial_step)): `$error` at t=0 on an out-of-range override halts the
-// run with a clear diagnostic rather than silently substituting a default or
-// letting a divide-by-zero/negative-time propagate into the analog
-// equations.
+// Range guards: this module is `generic_*`, so it sits on the model side of
+// the substitution boundary -- its values always arrive as overrides from an
+// instantiating model (e.g. sc_tripler_top), never from a SPICE netlist. That
+// is what decides the parameter strategy: a bare ANSI header with no
+// `from`/`exclude` (Symphony rejects a `value_range` inside `#( ... )`,
+// symphony_deviations.md row 1) and ranges checked at runtime instead. See
+// pitfalls/parameters.md's `generic_*`-vs-not convention.
+//
+// The guard lives in a plain `initial` block, kept separate from the module's
+// one `analog` block (Symphony accepts exactly one `analog` block per module;
+// ordinary `initial` blocks are unrestricted, so the guard goes there rather
+// than nesting @(initial_step) inside the analog block). `$error` at t=0 on an
+// out-of-range override PRINTS and the run continues -- LRM-2023 9.7.3 makes
+// it a run-time error, and only `$fatal` terminates. Print-and-continue is the
+// intent: the diagnostic names the offending value and instance path while the
+// waveform still shows what that value did. Note the consequence -- an
+// `initial` block runs at t=0, after elaboration, so `gon`/`goff` below are
+// already evaluated when it prints. The guard is a diagnostic, not a shield
+// against a divide-by-zero from `#(.ron(0))`.
 //
 // Limitations: no charge-injection, no dV/dt-dependent Ron, no body diode.
 // Ideal-switch macromodel only; sufficient for exploring the SSL/FSL
@@ -70,9 +77,10 @@ module generic_switch #(
     parameter real trise = 1e-9,   // control turn-on edge [s]; must be > 0
     parameter real tfall = 1e-9    // control turn-off edge [s]; must be > 0
 ) (
-    inout p, n,
-    input wire ctrl
+    p, n, ctrl
 );
+  inout p, n;
+  input wire ctrl;
   electrical p, n;
 
   localparam real gon  = 1.0 / ron;    // parameter-time constants: computed once, not per analog evaluation

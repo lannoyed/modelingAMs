@@ -38,9 +38,13 @@ corners, and what each is meant to expose.
 
 5. **Bad-parameter override** — instantiate with `tperiod <= 0`, or `duty` at
    `0`, `1`, or outside `(0:1)`, one at a time. Exposes: the `initial` guard's
-   `$error` fires at `t = 0` with the offending value and instance path (`%m`)
-   and halts the run, rather than emitting a zero/negative-width or degenerate
-   clock.
+   `$error` fires at `t = 0` with the offending value and instance path (`%m`).
+   Note the run **continues** — `$error` prints, only `$fatal` terminates
+   (LRM-2023 §9.7.3) — so the sequence should also show what the degenerate
+   clock does afterwards. That is the intent: the diagnostic names the bad
+   value while the waveform still shows its consequence. A `tperiod <= 0` run
+   is therefore expected to produce both a message and a misbehaving clock, not
+   a stopped simulation.
 
 ## Corners / parameter settings to exercise
 
