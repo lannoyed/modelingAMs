@@ -3,7 +3,60 @@
 Each accepted SKILL-UPDATE lands here, newest first.
 Format: `## YYYY-MM-DD — [ADD/REVISE] target — summary`
 
-## 2026-07-28 (last) — REVISE pitfalls/parameters.md, symphony_deviations.md — parameter strategy restated: `generic_*` vs. not
+## 2026-07-28 (last) — REVISE SKILL.md, pitfalls/, patterns/, CLAUDE.md, scripts/ — workflow hardening (plan: `docs/skill_workflow_upgrade_plan.md`)
+SKILL.md v2.4. The previous round made LRM *claims* falsifiable; this one targets
+the layer around them — the artifacts the contract promises, the skeletons the
+self-upgrade loop compounds into, and rules that went stale in every file but the
+one where the supersession landed. Ten items, 15 findings, all verified against
+the tree before being written.
+
+SUPERSEDES: `CLAUDE.md` (connect rules, output contract, naming), `README.md`,
+`pitfalls/convergence.md`, `src/models/converters/generic_switch.vams`,
+`generic_latch.vams`, `generic_clkgen.vams`, `generic_sr_nonoverlap.vams`,
+`stimuli/generic_clkgen.md`, `stimuli/generic_sr_nonoverlap.md`.
+
+- **The skeletons were the least-checked code in the repo.** `vams_lint` walked
+  `src/models` only, so `patterns/` had never been linted. New `--docs` mode
+  lints the ```verilog fences in the skill; excerpts opt out with a `fragment`
+  tag, and an untagged moduleless fence is itself an error. It found six lint
+  errors plus, on reading, **a physics bug in the "vetted" op-amp skeleton**:
+  contributing both `V(out,vss)` and `I(out)` pins the output, making the current
+  contribution identically zero — `rout` was dead code and the modelled output
+  impedance was zero. The ADC skeleton violated three of this repo's own
+  conventions, including a seconds-valued `#` delay that rounded to zero.
+- **A rule does not live in one file.** The retired connect-rule default still
+  stood in `CLAUDE.md`, which loads every turn and therefore outranked the
+  corrected pitfall. Four model headers and two stimulus plans still asserted
+  claims corrected weeks earlier — all paraphrase, which `lrm_cite_check` cannot
+  see by construction. SKILL-UPDATE gains step 5 (sweep the supersession across
+  `CLAUDE.md`, `README.md` and `src/**` headers, list them on a `SUPERSEDES:`
+  line) and step 6 (leftover work goes in `docs/BACKLOG.md`).
+- **Rule vs. history.** `pitfalls/<topic>.md` now states the current rule only;
+  dated entries move verbatim to `<topic>.history.md`. `parameters.md` 486 → 222
+  lines. Nothing deleted — but the 2026-07-03 `_top` entry, retired in full 140
+  lines below itself, finally carries the SUPERSEDED banner it never had. Soft
+  250-line cap on rule files, warned by `vams_lint --docs`.
+- **STRATEGY became an artifact.** `docs/models/<block>.md` is the stage-1
+  deliverable; `check_artifacts.py` fails when a model lacks either it or its
+  stimulus plan. All six backfilled, marked *reconstructed*. That recovered
+  reasoning held nowhere else: why folding current back above the compliance
+  limit creates multiple DC solutions, why a net oscillator latches at `x`, why
+  `qn` is a separate register, why the averaged SC model lost to the netlist.
+- **Ports converted** (maintainer decision): named in the port list, direction
+  and discipline in the body, so each is declared once (LRM-2023 §6.2). New
+  `ports` rule; it flagged five models, not the four predicted.
+- **Three new checks** encode rules previously held by hand: `ansi-value-range`
+  (deviation row 1 as one regex — it would have caught the 2026-07-03 cascade at
+  lint time), `seconds-to-delay`, and `param-guard` as a *warning*, with an
+  `unbounded` comment opt-out for a parameter that genuinely has no range.
+- **Provenance.** Every model header states whether Symphony has ever elaborated
+  it. All six say *not yet* — the honest state, and previously indistinguishable
+  from "known to compile".
+- Also: generated `src/models/INDEX.md` with `--check`; `stimuli/**` added to the
+  citation checker's scope (56 → 71 files); `check_all.sh` restructured to 8
+  steps and no longer reports a green result when a step self-skipped.
+
+## 2026-07-28 (previous) — REVISE pitfalls/parameters.md, symphony_deviations.md — parameter strategy restated: `generic_*` vs. not
 Maintainer-stated convention. The philosophy is unchanged (the substitution
 boundary decides), but the naming and two mechanics move, so the Rules section is
 rewritten around three forms instead of two.

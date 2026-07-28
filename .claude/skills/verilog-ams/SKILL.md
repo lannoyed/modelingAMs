@@ -5,7 +5,7 @@ description: Use when defining a modeling strategy, implementing a Verilog-AMS (
   targeting Siemens Questa ADMS / Symphony. Triggers on Verilog-AMS, AMS model,
   electrical discipline, `<+` contributions, connectrules, transition/slew/laplace,
   disciplines.vams, or any request to model an analog or mixed-signal block.
-version: 2.3
+version: 2.4
 ---
 
 # Verilog-AMS Modeling (Siemens Symphony)

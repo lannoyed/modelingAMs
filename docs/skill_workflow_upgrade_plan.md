@@ -1,7 +1,9 @@
 # Implementation plan — hardening the workflow around the LRM machinery
 
-Status: **proposed, 2026-07-28.** Successor to `lrm_workflow_upgrade_plan.md`,
-which is implemented and closed. That round made LRM *claims* falsifiable. This
+Status: **implemented, 2026-07-28.** All ten items landed, plus item J on the
+maintainer's Q3 answer; see the CHANGELOG entry of the same date and §8 below on
+what implementation proved wrong about this document. Q1–Q5 settled (§7).
+Successor to `lrm_workflow_upgrade_plan.md`, which is implemented and closed. That round made LRM *claims* falsifiable. This
 round targets the layer around them: the artifacts the three-stage contract
 promises, the skeletons the self-upgrade loop compounds into, and the rules that
 went stale when a supersession landed in one file and nowhere else.
@@ -389,3 +391,25 @@ be copied.
 Q1, Q2, and Q5 are cheap to reverse. **Q3 is the one worth deciding before any
 code moves** — item J and part of item C touch the same headers, and doing them
 in one pass is much less churn than two.
+
+**Settled 2026-07-28.** Q3 answered by the maintainer: **convert**. Q1, Q2, Q4
+and Q5 taken as recommended. All five folded into the items above.
+
+---
+
+## 8. What implementation changed (2026-07-28)
+
+Kept because a plan that is never corrected by contact with the work teaches
+nothing. Everything below is a place this document was wrong or incomplete.
+
+| Plan said | Reality |
+|-----------|---------|
+| §3 F1: `--docs` would find six `timescale` errors | It found **twelve**. Five moduleless excerpts needed the `fragment` tag, which the plan anticipated, and four *module-bearing* fences in `parameters.md` turned out to be illustrations of parameter placement rather than copy-whole skeletons — so the "a module-bearing fence keeps the `timescale` check" rule needed the fragment tag to cover them too. |
+| §4.B: fix three skeletons | Fixing the ADC surfaced a fourth defect the plan never saw: it computed `lsb` in an `analog` block and read it from an `always` block, putting one variable in two contexts against §7.2.2. Removing the analog block then **false-fired `no-analog`**, so that check had to be refined — a V()/I() read inside a procedural block is a sampled value and legitimate. An item scoped as "fix the skeletons" changed the linter. |
+| §4.C: four stale sites (CLAUDE.md, convergence.md, three headers) | **Six.** `generic_sr_nonoverlap.vams` carried the retired rationale too and the finding missed it, and **two stimulus plans** asserted that `$error` halts the run — live statements about what an engineer should expect to observe, wrong in a way that changes what the sequence is for. Stimulus plans were outside every checker, which is why F10 stopped being latent and got fixed in the same commit. |
+| §4.J: convert four models | **Five.** The `ports` rule flagged `generic_latch`, which was not a §6.2 redeclaration — its ANSI ports are declared once — but is a `generic_*` module, so it was converted for convention uniformity. Two lint *fixtures* also carried ANSI ports incidentally and needed converting: a fixture should exercise one rule. |
+| §4.E: move dated entries, add one SUPERSEDED banner | Also required repairing **four cross-references** that pointed "below" into text that had moved. A mechanical split has a non-mechanical tail. |
+| §4.F: `param-guard` may warn on `sc_tripler_top`'s passthroughs | It did not — the passthrough exemption fired correctly. It warned on `generic_vlim_isource`'s `iset` instead, which is *right*: `iset` has no guard because any real value is valid. That produced an unplanned feature, an `unbounded` comment opt-out, because a warning nobody can silence is a warning nobody reads. |
+| §4.H2: seed the backlog with deferred work | The backlog's most valuable row is one the plan never listed: **B1, that no model here has ever been elaborated by Symphony.** Item G put that fact in every model header; the backlog is where it becomes work rather than a disclaimer. |
+| Unstated | Two self-inflicted failures worth recording. A `SUPERSEDED` banner containing both an LRM citation and quoted prose made `lrm_cite_check` pair the wrong delimiters and fail — the checker is strict about what shares a context, and a blockquote is one context. And one commit landed while `check_all.sh` was failing, because its output was piped to `tail`, which discards the exit status. Every commit after that was gated on the script's actual exit code. |
+| §5: ordering by propagation risk | Held up. Items A–C are where every finding that had already produced a defect lived; D–H are prevention. If this had stalled after step 2 it would still have banked the physics bug and the stale always-loaded rule. |
