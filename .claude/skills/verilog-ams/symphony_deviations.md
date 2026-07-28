@@ -66,6 +66,31 @@ Kept separate on purpose: nothing here justifies a change.
 | Construct | Suspicion | Why unproven |
 |-----------|-----------|--------------|
 | A project file named `disciplines.vams` that `` `include``s `"disciplines.vams"`` | Self-include, or shadowing of the standard Annex D header if its directory reaches the include path | Found by inspection on 2026-07-28, never compiled. The file was removed because its declarations were redundant against LRM-2023 Annex D §D.1 regardless — not because this was demonstrated. See `src/disciplines/README.md`. |
+| Body-declared `parameter` statements (non-ANSI) vs. an ANSI `#( ... )` header, for *binding named instantiation overrides* | That `foo #(.ron(2.0)) u1 (...)` binds unreliably against a body-declared parameter, so the ANSI header is required | Asserted in `pitfalls/parameters.md` on 2026-07-01, never reproduced — no error text, no module named. The LRM points the other way: §6.3.3 overrides body-declared parameters by name in its own example (`vco #(.centerFreq(5000), .convGain(1000)) vco1(lo_out, rf_in);`). Demoted here 2026-07-28. The repo still standardises on ANSI headers — as a readability convention, not on this. |
+
+---
+
+## Tool supersets
+
+The opposite direction: constructs the LRM does **not** provide, that Symphony
+accepts anyway. They belong here for the same reason the deviations do — so the
+next person does not "fix" working code after reading a table that simply does
+not cover it.
+
+| # | Construct | LRM says | Symphony does | Evidence |
+|---|-----------|----------|---------------|----------|
+| S1 | `$error` (and the other severity tasks) called from a plain digital `initial` block | Does not cover it. LRM-2023 §9.7 introduces them "in the analog context only", and Table 9-4 (LRM-2023 §9.2) puts a **No** under *Supported in digital context* for all four — they are IEEE 1800 severity tasks with no IEEE 1364 Verilog counterpart, adopted by VAMS-2023 for the analog side only | Accepts and executes it; a SystemVerilog-capable digital engine has these tasks independently of what VAMS-2023 covers | `generic_switch`, in use — its parameter guard is a digital `initial` block calling `$error`, confirmed working by the maintainer 2026-07-28 |
+
+### Row S1: why it matters which direction this runs
+
+A deviation is a reason to change code; a superset is a reason **not** to. Row
+S1 exists because Table 9-4 reads like a prohibition and is not one — the LRM
+is silent on a digital-context construct it never inherited. Reading it as a
+ban leads to swapping the guard into an `analog initial` block, which would
+change behavior for the worse: `$error` there means "the simulation shall not
+proceed past initialization" (LRM-2023 §9.7.3), and this repo deliberately
+wants the guard to print and let the run continue. See
+`pitfalls/parameters.md`, 2026-07-28 entry.
 
 ---
 

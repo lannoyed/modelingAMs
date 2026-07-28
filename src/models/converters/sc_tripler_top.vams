@@ -40,7 +40,8 @@
 //   connect module LRM-2023 7.8 -- resolved inside each generic_switch
 //                  instance by Symphony's automatic insertion, not by a
 //                  project-specific connect module.
-//   `from` in the ANSI header -- legal per LRM-2023 Annex A.2 but rejected by
+//   `from` in the ANSI header -- legal per LRM-2023 §A.2.4, which attaches the
+//                  `value_range` to `param_assignment` itself, but rejected by
 //                  Symphony on sub-modules; kept here because this is a `_top`
 //                  module, which the failure was never reproduced on. See
 //                  ../../../.claude/skills/verilog-ams/symphony_deviations.md

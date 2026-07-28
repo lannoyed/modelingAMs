@@ -3,16 +3,21 @@
 // so each value keeps its own elaboration-time range guard rather than being
 // a bare macro. This comma-chained, semicolon-free shape (repeated
 // `parameter real` keyword per line) is only legal spliced inside #( ... ):
-// per LRM-2023 Annex A.2, `module_parameter_port_list ::= #( parameter_declaration
+// per LRM-2023 §A.1.3, `module_parameter_port_list ::= #( parameter_declaration
 // {, parameter_declaration} )` is the one grammar rule that chains whole
 // parameter_declarations with commas and no terminating `;`; everywhere else
-// (module body) each parameter_declaration is its own `;`-terminated
-// statement. Do not `` `include`` this file into a module body -- it will not
-// parse there. See pitfalls/parameters.md's "_top vs. sub-module" convention.
+// (module body, LRM-2023 §A.1.4) each parameter_declaration is its own
+// `;`-terminated statement. Do not `` `include`` this file into a module body
+// -- it will not parse there.
 //
-// Sub-modules (generic_switch) never include this file directly; they
-// receive values solely through instantiation parameter overrides from
-// sc_tripler_top.
+// Why a `_top` model owns an external parameter file at all: this module
+// stands in for a SPICE subcircuit, and that subcircuit carries no parameters
+// of its own -- swap the netlist out and the values come from nowhere. The
+// `_PARAM.vams` file is where that whole self-sufficient parameter set lives.
+// Sub-modules (generic_switch) have the opposite problem and never include
+// this file: their values always arrive through instantiation parameter
+// overrides from sc_tripler_top. See pitfalls/parameters.md's "_top vs.
+// sub-module" convention.
     parameter real c1        = 100n from (0:inf),   // flying cap 1 [F]
     parameter real c2        = 100n from (0:inf),   // flying cap 2 [F]
     parameter real ron_tier1 = 50m  from (0:inf),   // Ron for tier-1 (<=Vin) switches [Ohm]

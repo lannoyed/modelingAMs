@@ -3,6 +3,42 @@
 Each accepted SKILL-UPDATE lands here, newest first.
 Format: `## YYYY-MM-DD — [ADD/REVISE] target — summary`
 
+## 2026-07-28 (later still) — REVISE pitfalls/parameters.md, symphony_deviations.md — LRM audit of the parameter rules
+First full pass of `parameters.md` against the populated `docs/lrm/`. No model
+code changed: `generic_switch`'s parameter guard is correct and stays exactly as
+written. Four corrections to what the file *said* about it.
+
+- **`_top` vs. sub-module now carries its real rationale.** A `_top` model
+  replaces a SPICE subcircuit, and the subcircuit supplies no parameters — so
+  the model must own a complete parameter set, which is what `_PARAM.vams` is.
+  Sub-modules receive theirs through overrides and need no such file. This
+  replaces "named overrides need the ANSI header to bind reliably", which was
+  never reproduced and which LRM-2023 §6.3.3 contradicts (it overrides
+  body-declared parameters by name in its own example); that claim is demoted to
+  `symphony_deviations.md`'s "Suspected, not reproduced" table. The repo still
+  standardises on ANSI headers — as a readability convention.
+- **`$error` semantics corrected.** LRM-2023 §9.7.3: "$error shall be a run-time
+  error" — it prints, it does not halt; only `$fatal` terminates. Print-and-
+  continue is the intended behavior here (maintainer decision), which also rules
+  out the LRM's idiomatic `analog initial` guard, since `$error` there means the
+  simulation "shall not proceed past initialization". Consequence now stated
+  explicitly: an `initial` block runs at t=0, *after* elaboration, so a
+  `localparam` derived from a guarded parameter is already evaluated — the guard
+  is a diagnostic, not a shield.
+- **New "Tool supersets" section in `symphony_deviations.md`** (row S1): `$error`
+  from a digital `initial` block. VAMS-2023 Table 9-4 marks it unsupported in the
+  digital context only because the severity tasks are IEEE 1800 constructs
+  adopted for the analog side; a SystemVerilog-capable digital engine has them
+  regardless, and Symphony runs this guard today. Supersets are recorded for the
+  opposite reason deviations are — so working code does not get "fixed".
+- **Annex A clause numbers fixed** in `parameters.md`, `sc_tripler_top_PARAM.vams`
+  and `sc_tripler_top.vams`: `module_parameter_port_list` is §A.1.3,
+  `non_port_module_item` is §A.1.4; only the `param_assignment`/`value_range`
+  chain is Annex A.2. The grammar conclusions were right, the addresses were not
+  — and `lrm_cite_check.py` never saw them, because the productions were inline
+  code rather than blockquotes. They are blockquoted now, so the clause numbers
+  are checked.
+
 ## 2026-07-28 (later) — ADD symphony_deviations.md, scripts/ — quote-or-grep is now enforced
 The workflow upgrade the populated LRM made possible (plan: `docs/lrm_workflow_upgrade_plan.md`).
 SKILL.md v2.3.
