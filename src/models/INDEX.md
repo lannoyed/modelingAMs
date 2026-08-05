@@ -32,16 +32,16 @@ the rest stand in for a SPICE subcircuit and own a complete parameter set in a
 
 | Parameter | Default | Range |
 |-----------|---------|-------|
-| `iset` | `1e-3` | — (runtime guard) |
-| `vlim_hi` | `3.0` | — (runtime guard) |
-| `vlim_lo` | `-3.0` | — (runtime guard) |
-| `rout` | `1e6` | — (runtime guard) |
-| `rcomp` | `10e-3` | — (runtime guard) |
-| `cout` | `1e-12` | — (runtime guard) |
-| `ismooth_abs` | `1e-12` | — (runtime guard) |
-| `ismooth_rel` | `1e-3` | — (runtime guard) |
-| `trise` | `1e-9` | — (runtime guard) |
-| `tfall` | `1e-9` | — (runtime guard) |
+| `param_iset` | `1e-3` | — (runtime guard) |
+| `param_vlim_hi` | `3.0` | — (runtime guard) |
+| `param_vlim_lo` | `-3.0` | — (runtime guard) |
+| `param_rout` | `1e6` | — (runtime guard) |
+| `param_rcomp` | `10e-3` | — (runtime guard) |
+| `param_cout` | `1e-12` | — (runtime guard) |
+| `param_ismooth_abs` | `1e-12` | — (runtime guard) |
+| `param_ismooth_rel` | `1e-3` | — (runtime guard) |
+| `param_trise` | `1e-9` | — (runtime guard) |
+| `param_tfall` | `1e-9` | — (runtime guard) |
 
 ## `generic_clkgen`
 

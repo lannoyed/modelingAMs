@@ -104,64 +104,108 @@
 `include "disciplines.vams"
 `include "constants.vams"
 
-module generic_vlim_isource #(
-    parameter real iset        = 1e-3,   // programmed output current [A], out of p; negative sinks. unbounded: any real is valid
-    parameter real vlim_hi     = 3.0,    // upper compliance limit on V(p,n) [V]; must be > vlim_lo
-    parameter real vlim_lo     = -3.0,   // lower compliance limit on V(p,n) [V]; must be < vlim_hi
-    parameter real rout        = 1e6,    // Norton output resistance in the constant-current region [Ohm]; must be > 0
-    parameter real rcomp       = 10e-3,  // compliance-regulator output resistance [Ohm]; must be > 0
-    parameter real cout        = 1e-12,  // output capacitance p->n [F]; must be >= 0
-    parameter real ismooth_abs = 1e-12,  // absolute floor on the corner-smoothing current [A]; must be > 0
-    parameter real ismooth_rel = 1e-3,   // corner smoothing as a fraction of |iset|; must be >= 0
-    parameter real trise       = 1e-9,   // enable turn-on edge [s]; must be > 0
-    parameter real tfall       = 1e-9    // enable turn-off edge [s]; must be > 0
-) (
+module generic_vlim_isource (
     p, n, en
 );
-  inout p, n;
-  input wire en;
-  electrical p, n;
 
-  // Parameter-time constants: computed once at elaboration, never per analog step.
-  localparam real gout     = 1.0 / rout;
-  localparam real gcomp    = 1.0 / rcomp;   // slope of both rail-regulator lines [S]
-  localparam real iset_mag = (iset >= 0.0) ? iset : -iset;
-  // Corner smoothing tracks the programmed current so the model behaves the
-  // same at 1 nA and at 1 A; the absolute floor keeps it nonzero (and so the
-  // sqrt differentiable) when iset is 0.
-  localparam real ismooth  = (ismooth_abs > ismooth_rel * iset_mag)
-                             ? ismooth_abs : ismooth_rel * iset_mag;
+inout p, n;
+electrical p, n;
 
-  real vpn;      // terminal voltage [V]
-  real ien;      // enable-gated programmed current [A]
-  real ihi;      // upper-rail regulator line [A]
-  real ilo;      // lower-rail regulator line [A]
-  real isrc;     // delivered current, out of p [A]
-  real d;        // line separation, argument of the smoothing sqrt [A]
+input wire en;
 
-  // Guards: plain `initial`, never `analog` -- one analog block per module.
-  // $error on a bad override rather than a substituted default: a bad
-  // parameter is a configuration mistake, not a recoverable runtime state.
-  initial begin
+// Solver-resolution constants. These mirror the electrical natures declared
+// in src/disciplines/disciplines.vams (standard Accellera header: flow
+// abstol 1e-12 A, potential abstol 1e-6 V). If those are ever tightened for
+// a low-current design, tighten these to match -- they are the only place
+// this module assumes anything about the solver.
+localparam real IABSTOL     = 1e-12;
+localparam real VABSTOL     = 1e-6;
+localparam real ISMOOTH_MIN = 10.0  * IABSTOL;  // below this the smoothing is unresolvable
+localparam real VKNEE_MIN   = 10.0  * VABSTOL;  // below this the knee is effectively a hard min()
+
+parameter real param_iset        = 1e-3;   // programmed output current [A], out of p; negative sinks
+parameter real param_vlim_hi     = 3.0;    // upper compliance limit on V(p,n) [V]; must be > vlim_lo
+parameter real param_vlim_lo     = -3.0;   // lower compliance limit on V(p,n) [V]; must be < vlim_hi
+parameter real param_rout        = 1e6;    // Norton output resistance in the constant-current region [Ohm]; must be > 0
+parameter real param_rcomp       = 10e-3;  // compliance-regulator output resistance [Ohm]; must be > 0
+parameter real param_cout        = 1e-12;  // output capacitance p->n [F]; must be >= 0
+parameter real param_ismooth_abs = 1e-12;  // absolute floor on the corner-smoothing current [A]; must be > 0
+parameter real param_ismooth_rel = 1e-3;   // corner smoothing as a fraction of |iset|; must be >= 0
+parameter real param_trise       = 1e-9;   // enable turn-on edge [s]; must be > 0
+parameter real param_tfall       = 1e-9;    // enable turn-off edge [s]; must be > 0
+
+real iset;        // programmed output current [A], out of p; negative sinks
+real vlim_hi;     // upper compliance limit on V(p,n) [V]; must be > vlim_lo
+real vlim_lo;     // lower compliance limit on V(p,n) [V]; must be < vlim_hi
+real rout;        // Norton output resistance in the constant-current region [Ohm]; must be > 0
+real rcomp;       // compliance-regulator output resistance [Ohm]; must be > 0
+real cout;        // output capacitance p->n [F]; must be >= 0
+real ismooth_abs; // absolute floor on the corner-smoothing current [A]; must be > 0
+real ismooth_rel; // corner smoothing as a fraction of |iset|; must be >= 0
+real trise;       // enable turn-on edge [s]; must be > 0
+real tfall;       // enable turn-off edge [s]; must be > 0
+
+
+initial begin
+    iset        = param_iset;    
+    vlim_hi     = param_vlim_hi;       
+    vlim_lo     = param_vlim_lo;       
+    rout        = param_rout;    
+    rcomp       = param_rcomp;     
+    cout        = param_cout;    
+    ismooth_abs = param_ismooth_abs;           
+    ismooth_rel = param_ismooth_rel;           
+    trise       = param_trise;     
+    tfall       = param_tfall;     
+end 
+
+real gout;
+real gcomp;
+real iset_mag;
+real ismooth;
+
+
+
+real vpn;      // terminal voltage [V]
+real ien;      // enable-gated programmed current [A]
+real ihi;      // upper-rail regulator line [A]
+real ilo;      // lower-rail regulator line [A]
+real isrc;     // delivered current, out of p [A]
+real d;        // line separation, argument of the smoothing sqrt [A]
+
+// Guards: plain `initial`, never `analog` -- one analog block per module.
+// $error on a bad override rather than a substituted default: a bad
+// parameter is a configuration mistake, not a recoverable runtime state.
+initial begin
     if (vlim_hi <= vlim_lo)
-      $error("generic_vlim_isource %m: vlim_hi=%g must be > vlim_lo=%g", vlim_hi, vlim_lo);
+        $error("generic_vlim_isource %m: vlim_hi=%g must be > vlim_lo=%g", vlim_hi, vlim_lo);
     if (rout <= 0.0)
-      $error("generic_vlim_isource %m: rout=%g out of range (0:inf)", rout);
+        $error("generic_vlim_isource %m: rout=%g out of range (0:inf)", rout);
     if (rcomp <= 0.0)
-      $error("generic_vlim_isource %m: rcomp=%g out of range (0:inf)", rcomp);
+        $error("generic_vlim_isource %m: rcomp=%g out of range (0:inf)", rcomp);
     if (cout < 0.0)
-      $error("generic_vlim_isource %m: cout=%g out of range [0:inf)", cout);
+        $error("generic_vlim_isource %m: cout=%g out of range [0:inf)", cout);
     if (ismooth_abs <= 0.0)
-      $error("generic_vlim_isource %m: ismooth_abs=%g out of range (0:inf)", ismooth_abs);
+        $error("generic_vlim_isource %m: ismooth_abs=%g out of range (0:inf)", ismooth_abs);
     if (ismooth_rel < 0.0)
-      $error("generic_vlim_isource %m: ismooth_rel=%g out of range [0:inf)", ismooth_rel);
+        $error("generic_vlim_isource %m: ismooth_rel=%g out of range [0:inf)", ismooth_rel);
     if (trise <= 0.0)
-      $error("generic_vlim_isource %m: trise=%g out of range (0:inf)", trise);
+        $error("generic_vlim_isource %m: trise=%g out of range (0:inf)", trise);
     if (tfall <= 0.0)
-      $error("generic_vlim_isource %m: tfall=%g out of range (0:inf)", tfall);
-  end
+        $error("generic_vlim_isource %m: tfall=%g out of range (0:inf)", tfall);
+end
 
-  analog begin
+analog begin
+
+    // Parameter-time constants: computed once at elaboration, never per analog step.
+    gout     = 1.0 / rout;
+    gcomp    = 1.0 / rcomp;   // slope of both rail-regulator lines [S]
+    iset_mag = (iset >= 0.0) ? iset : -iset;
+    // Corner smoothing tracks the programmed current so the model behaves the
+    // same at 1 nA and at 1 A; the absolute floor keeps it nonzero (and so the
+    // sqrt differentiable) when iset is 0.
+    ismooth  = (ismooth_abs > ismooth_rel * iset_mag) ? ismooth_abs : ismooth_rel * iset_mag;
+
     vpn = V(p, n);
 
     // en === 1 falls through to "off" on x/z: an unresolved digital side must
@@ -190,5 +234,6 @@ module generic_vlim_isource #(
     // branch, so sourcing `isrc` out of p is a contribution of -isrc.
     // Units: [A] = [A] + [S]*[V] + [F]*[V]/[s].
     I(p, n) <+ -isrc + vpn * gout + ddt(cout * vpn);
-  end
+end
+
 endmodule
