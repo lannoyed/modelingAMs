@@ -61,10 +61,12 @@ does that a plain `I(p,n) <+ -iset` would not.
 
 5. **Enable on/off into a live load.** Step `en` 0→1 then 1→0 with a
    representative load attached. Exposes: `trise`/`tfall` shape the current
-   ramp (not a step); with `en = 0` the block collapses to `rout ∥ cout` across
-   the terminals rather than to an open circuit — confirm that residual shunt
-   is what the surrounding circuit expects. Also confirm turn-on is governed by
-   `trise` and turn-off by `tfall`, not swapped.
+   ramp (not a step); with `en = 0` the block collapses to `rout_off ∥ cout`
+   across the terminals — **`rout_off`, not `rout`, since 2026-08-05** — rather
+   than to an open circuit. At the 1 TΩ default that residual shunt is 1e6×
+   weaker than the enabled `rout`; confirm it is what the surrounding circuit
+   expects. Also confirm turn-on is governed by `trise` and turn-off by `tfall`,
+   not swapped.
 
    **Test this off-rail, not just mid-window.** Until 2026-08-05 the enable
    gated only `iset`, leaving the rail regulators live, so a *disabled* instance

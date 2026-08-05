@@ -107,6 +107,21 @@ silently energize an output stage.
   past its window. A disabled instance sharing a node with a live one silently
   clamped it. The enable now gates the composed envelope, which is high-Z by
   construction and still monotone (the multiplier is non-negative).
+- **Gating the envelope but leaving the Norton shunt connected.** The other half
+  of the same bug, found the same day and fixed second: `ken` scaled `isrc` while
+  `gout` stayed wired, so a disabled instance still presented `rout` across the
+  terminals. With a uniform `rout` = 1 MΩ that is a 2× interaction nobody
+  notices — but the moment instances on different current ranges share a node
+  (which is exactly what `generic_vlim_isource_wrapper` makes possible), a
+  disabled instance with `rout` = 1e4 Ω across a live one with `rout` = 1e11 Ω
+  collapses it by **3e7×**. The shunt is now blended on `ken` too.
+- **Blending that shunt to zero rather than to `rout_off`.** An ideal open is
+  what a disabled output "should" be, and it is wrong twice: a real disabled
+  output is an open *relay*, i.e. a higher impedance than the enabled `rout`
+  rather than an infinite one; and zero conductance strands the node with no DC
+  path at all, which is the single job `rout` exists to do. Hence `rout_off`,
+  defaulting to 1 TΩ, with a `$warning` if it is set below `rout` — a disabled
+  state stiffer than the enabled one is nonsense.
 - **Leaving the rail lines unbounded.** An ideal Thevenin rail does not saturate;
   a real output stage does. Beyond the physical wrongness, an unbounded line puts
   kiloamp residuals in the same matrix as picoamp ones, which reads as a solver
@@ -128,6 +143,19 @@ silently energize an output stage.
   programmed current — tolerable at 1 A, fatal at 1 nA. Smoothing is specified in
   the *current* domain and scaled to `|iset|`, so the model behaves identically
   across ten decades.
+- **Range-derived parameters (`irange`/`vreg`/`vdroop`) replacing `rout`,
+  `rcomp` and `imax` in this model.** Proposed and rejected 2026-08-05. The
+  reparametrisation is a **bijection** — `irange = imax/1.05`,
+  `vreg = rcomp·irange`, `vdroop = rout·irange`, `ismooth_rel = ismooth/irange`
+  invert exactly — so its central claim, that it made every reachable combination
+  physical, was structurally unavailable: a change of coordinates cannot shrink a
+  reachable set. `irange=1e-3, vreg=1e3, vdroop=1e-6` yields `rcomp` = 1 MΩ
+  against `rout` = 1 mΩ and passes every check the proposal defined. Record this
+  before re-proposing it. A range ladder instead lives in
+  [`generic_vlim_isource_wrapper`](generic_vlim_isource_wrapper.md) as a table of
+  values, where each row is justifiable individually and no formula needs
+  defending — and where an instrument-level concept belongs, per the `tier`
+  precedent in [`generic_switch`](generic_switch.md).
 - **`$discontinuity`.** Deliberately absent, but for a narrower reason than
   before: in the forceable parameter form *every* live value can step, so instead
   each one reaches the contribution through a `transition()` (`param_tsmooth`
