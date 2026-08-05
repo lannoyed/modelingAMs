@@ -27,8 +27,10 @@ Checks (E = error, W = warning):
                   repo-wide 1ns/1ps it means that many *nanoseconds*, so 1e-9
                   rounds to zero rather than meaning 1 ns
   E provenance    model header does not say whether Symphony ever elaborated it
-  W param-guard   a generic_* parameter with no runtime range guard that is not a
-                  pure passthrough into a sub-module instantiation
+  W param-guard   a generic_* parameter with no bound at all: no `from`/`exclude`
+                  on the declaration, no comparison in an initial/always/task
+                  guard, and not a pure passthrough into a sub-module
+                  instantiation. A mere assignment is not a guard.
   E keyword       declared identifier collides with a reserved keyword (Annex B)
   E std-discipline redeclares a nature/discipline the standard defines (Annex D)
   W no-analog     V()/I() used outside every analog and procedural block (a
@@ -83,7 +85,12 @@ ANALOG_START_RE = re.compile(r"^\s*analog\b(?!\s+function)")
 PROC_START_RE = re.compile(r"^\s*(always|initial)\b")
 DIRECTION_RE = re.compile(r"\b(input|output|inout)\b")
 INITIAL_START_RE = re.compile(r"^\s*initial\b")
+ALWAYS_START_RE = re.compile(r"^\s*always\b")
+TASK_START_RE = re.compile(r"^\s*task\b")
 VALUE_RANGE_RE = re.compile(r"\b(from|exclude)\b")
+# A guard is a comparison. A bare `=` is an assignment and bounds nothing — see
+# param_guard_findings' docstring for the false negative that taught us this.
+GUARD_COMPARE_RE = re.compile(r"(===|!==|==|!=|<=|>=|<|>)")
 PARAM_DECL_RE = re.compile(
     r"^\s*parameter\s+(?:real|integer)\s+(?P<name>[A-Za-z_]\w*)")
 INSTANCE_OVERRIDE_RE = re.compile(r"\.\w+\s*\(\s*(?P<name>[A-Za-z_]\w*)\s*\)")
@@ -238,9 +245,27 @@ def param_guard_findings(lines, raw_lines, module_name: str):
 
     Heuristic, and a *warning* for that reason. A `generic_*` module receives its
     values as overrides, so every parameter it reads in its own equations needs a
-    runtime guard (its bare ANSI header cannot carry `from`). A parameter that
-    only forwards into a sub-module instantiation is exempt — the sub-module
-    guards its own inputs (pitfalls/parameters.md).
+    bound. Three things count as one, and nothing else does:
+
+      - a `from`/`exclude` value range on the declaration itself, which bounds
+        the value at elaboration (the strongest of the three, and available on a
+        body-level declaration — symphony_deviations.md row 1 is specific to a
+        `value_range` inside `#( ... )`);
+      - the parameter appearing in a COMPARISON inside an `initial`, `always`, or
+        `task` block — the runtime `$error` guard;
+      - forwarding into a sub-module instantiation, where the sub-module guards
+        its own inputs (pitfalls/parameters.md).
+
+    Requiring a comparison, not merely a mention, is the point. Until 2026-08-05
+    this harvested every identifier appearing anywhere in an `initial` block, so
+    a block that only *copied* parameters into variables —
+
+        initial begin iset = param_iset; ... end
+
+    — marked all of them guarded while bounding none of them, and
+    `generic_vlim_isource` passed with ten unbounded parameters and a guard block
+    that never named one of them. A guard is a comparison; scanning for the name
+    was scanning for the wrong thing.
 
     A parameter with no meaningful range at all (a programmed current where any
     real value is valid, sign included) opts out by saying `unbounded` in its
@@ -250,10 +275,13 @@ def param_guard_findings(lines, raw_lines, module_name: str):
     if not module_name.startswith(GENERIC_PREFIX):
         return []
     guarded, passthrough, declared = set(), set(), []
-    for a, b in block_regions(lines, INITIAL_START_RE):
-        for line in lines[a:b + 1]:
-            for word in re.findall(r"[A-Za-z_]\w*", line):
-                guarded.add(word)
+    for start_re in (INITIAL_START_RE, ALWAYS_START_RE, TASK_START_RE):
+        for a, b in block_regions(lines, start_re):
+            for line in lines[a:b + 1]:
+                if not GUARD_COMPARE_RE.search(line):
+                    continue
+                for word in re.findall(r"[A-Za-z_]\w*", line):
+                    guarded.add(word)
     for line in lines:
         for m in INSTANCE_OVERRIDE_RE.finditer(line):
             passthrough.add(m.group("name"))
@@ -264,11 +292,13 @@ def param_guard_findings(lines, raw_lines, module_name: str):
         comment = raw_lines[idx].split("//", 1)[1] if "//" in raw_lines[idx] else ""
         if "unbounded" in comment.lower():
             continue
+        if VALUE_RANGE_RE.search(line):
+            continue          # bounded at elaboration — stronger than any print
         declared.append((idx, m.group("name")))
     return [(idx + 1, "param-guard",
-             f"parameter '{name}' has no runtime range guard and is not a "
-             f"passthrough override — a generic_* header cannot carry `from`, so "
-             f"the guard is the only bound")
+             f"parameter '{name}' has no bound — no `from`/`exclude` on the "
+             f"declaration, no comparison in an initial/always/task guard, and "
+             f"not a passthrough override")
             for idx, name in declared
             if name not in guarded and name not in passthrough]
 
@@ -498,6 +528,7 @@ def self_test() -> int:
         "lint_ansi_range.vams": {"ansi-value-range"},
         "lint_delay_units.vams": {"seconds-to-delay"},
         "generic_lint_param_guard.vams": {"param-guard"},
+        "generic_lint_param_copy.vams": {"param-guard"},
     }
     doc_expected = {
         "lint_doc_fence.md": {"untagged-fragment", "realtime"},

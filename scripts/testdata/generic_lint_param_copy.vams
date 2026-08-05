@@ -1,0 +1,40 @@
+// Fixture: the forceable form, with a copy block and NO bound anywhere.
+// Expected findings: {param-guard} (a warning, on both `param_ron` and
+// `param_coff`).
+//
+// This is the false negative that `param_guard_findings` carried until
+// 2026-08-05. The rule harvested every identifier appearing anywhere in an
+// `initial` block, so the copy block below — which assigns and bounds nothing —
+// marked both parameters guarded. `generic_vlim_isource` shipped ten unbounded
+// parameters that way, with a guard block that named none of them.
+//
+// A guard is a COMPARISON. Assignment is not a guard, and neither is a mention.
+// Compare generic_lint_param_guard.vams, where the `if (guarded <= 0.0)` is the
+// real thing, and note that a `from` range on the declaration is accepted as a
+// stronger bound than either.
+
+`timescale 1ns / 1ps
+`include "disciplines.vams"
+
+module generic_lint_param_copy (
+    p, n
+);
+  inout p, n;
+  electrical p, n;
+
+  parameter real param_ron  = 50e-3;   // NO `from`, and nothing compares it
+  parameter real param_coff = 1e-15;   // likewise — both are findings
+
+  real ron;
+  real coff;
+
+  // Mentions both names, bounds neither. The whole point of the fixture.
+  initial begin
+    ron  = param_ron;
+    coff = param_coff;
+  end
+
+  analog begin
+    I(p, n) <+ V(p, n) / ron + ddt(coff * V(p, n));
+  end
+endmodule

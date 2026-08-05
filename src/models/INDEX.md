@@ -32,16 +32,17 @@ the rest stand in for a SPICE subcircuit and own a complete parameter set in a
 
 | Parameter | Default | Range |
 |-----------|---------|-------|
-| `param_iset` | `1e-3` | — (runtime guard) |
-| `param_vlim_hi` | `3.0` | — (runtime guard) |
-| `param_vlim_lo` | `-3.0` | — (runtime guard) |
-| `param_rout` | `1e6` | — (runtime guard) |
-| `param_rcomp` | `10e-3` | — (runtime guard) |
-| `param_cout` | `1e-12` | — (runtime guard) |
-| `param_ismooth_abs` | `1e-12` | — (runtime guard) |
-| `param_ismooth_rel` | `1e-3` | — (runtime guard) |
-| `param_trise` | `1e-9` | — (runtime guard) |
-| `param_tfall` | `1e-9` | — (runtime guard) |
+| `param_iset` | `1e-3` | `from [-inf:inf]` |
+| `param_vlim_hi` | `3.0` | `from [-inf:inf]` |
+| `param_vlim_lo` | `-3.0` | `from [-inf:inf]` |
+| `param_rout` | `1e6` | `from (0:inf)` |
+| `param_rcomp` | `10e-3` | `from (0:inf)` |
+| `param_cout` | `1e-12` | `from [0:inf)` |
+| `param_ismooth_abs` | `1e-12` | `from (0:inf)` |
+| `param_ismooth_rel` | `1e-3` | `from [0:inf)` |
+| `param_trise` | `1e-9` | `from (0:inf)` |
+| `param_tfall` | `1e-9` | `from (0:inf)` |
+| `param_tsmooth` | `1e-9` | `from (0:inf)` |
 
 ## `generic_clkgen`
 
