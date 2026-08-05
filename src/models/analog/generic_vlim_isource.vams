@@ -1,12 +1,13 @@
 // generic_vlim_isource.vams -- voltage-limited (compliance-limited) current
-// source, two-terminal, conservative.
+// source, two-terminal, conservative, with rail-referred compliance.
 //
 // Purpose: deliver a programmed current `iset` out of `p` into the external
 // circuit for as long as the terminal voltage V(p,n) stays inside the
-// compliance window [vlim_lo : vlim_hi]. Once the load would push the terminal
-// past a rail, the block stops behaving as a current source and behaves as a
-// voltage source at that rail with output resistance `rcomp` -- the standard
-// SMU / bias-source / stimulator-output-stage behavior.
+// compliance window [V(vlim_lo) : V(vlim_hi)]. Once the load would push the
+// terminal past a rail, the block stops behaving as a current source and
+// behaves as a voltage source at that rail with output resistance `rcomp`,
+// saturating at `imax` -- the standard SMU / bias-source / stimulator
+// output-stage behavior.
 //
 // Why this formulation (the "why", not the syntax):
 //   The obvious implementation -- compute the current, then clip it with an
@@ -19,19 +20,31 @@
 //         the current-source line       I = iset                (flat)
 //         the rail-regulator line       I = (vlim_hi - V)/rcomp (slope -gcomp)
 //      and the upper envelope of that with the lower-rail line
-//         I = (vlim_lo - V)/rcomp.
-//      Selecting the envelope, rather than clipping a value, is what makes the
-//      compliance region a real regulator with a finite output impedance
-//      instead of a numerically flat ceiling.
+//         I = (vlim_lo - V)/rcomp,
+//      then both clamped to +/-imax. Selecting the envelope, rather than
+//      clipping a value, is what makes the compliance region a real regulator
+//      with a finite output impedance instead of a numerically flat ceiling.
 //
-//   2. Take those envelopes with SMOOTH min/max, not `min`/`max`/`if`:
+//   2. Take every envelope with SMOOTH min/max, not `min`/`max`/`if`:
 //         smoothmin(a,b) = 0.5*(a + b - sqrt((a-b)^2 + eps^2))
 //         smoothmax(a,b) = 0.5*(a + b + sqrt((a-b)^2 + eps^2))
-//      Bounded first derivative everywhere, sqrt argument strictly positive by
-//      construction (no negative-radicand hazard), and no exp()/overflow --
-//      unlike a softplus or a log-sum-exp blend. Deviation from the exact
-//      corner is eps/2 AT the corner and falls off as eps^2/(4*delta) away
-//      from it, so the constant-current region is clean.
+//      Bounded first derivative everywhere, radicand strictly positive by
+//      construction, and no exp()/overflow -- unlike a softplus or a
+//      log-sum-exp blend. Deviation from the exact corner is eps/2 AT the
+//      corner and falls off as eps^2/(4*delta) away from it, so the
+//      constant-current region is clean.
+//
+//      Implemented in the algebraically identical MIN-ANCHORED form
+//         smoothmin(a,b) = min(a,b) - 0.5*eps^2/(|d| + hypot(d,eps))
+//      because the direct form extracts a milliamp answer by subtracting two
+//      quantities the size of the rail-regulator current. With the old
+//      rcomp=10mOhm default that was 300 A, i.e. 5.8 decades of cancellation,
+//      and the error floor -- one ulp of the LARGE operand -- swamped small
+//      setpoints: iset=1pA came out 2.3% high, and at +/-300 V rails it came
+//      out as exactly zero. The min-anchored form computes the small
+//      correction directly and returns 1pA bit-exact. `hypot` rather than
+//      sqrt(d*d+e*e) removes the last overflow-to-NaN path, since d*d halves
+//      the usable exponent range (LRM-2023 4.4).
 //
 //   Both envelope lines are non-increasing in V(p,n) and `iset` is flat in
 //   V(p,n), so the composed characteristic is monotone non-increasing: the
@@ -40,39 +53,56 @@
 //   folding the delivered current back toward zero above the limit -- creates
 //   a negative-conductance segment, hence multiple DC solutions and a Newton
 //   iteration that ping-pongs between them. This model has exactly one
-//   solution for any load.
+//   solution for any load. Every operation added since -- the +/-imax clamp,
+//   the rail pre-ordering, the enable gate -- is either a smooth min/max
+//   against a V-independent bound or multiplication by a non-negative scalar,
+//   and neither can turn a non-increasing function increasing.
 //
-//   Smoothing is specified in the CURRENT domain (`ismooth`, floored by
-//   `ismooth_abs` and scaled by `ismooth_rel*|iset|`), not the voltage domain.
-//   A voltage-domain knee (the usual tanh((V-vlim)/vknee) idiom) leaks a
-//   current gcomp*vknee^2/(4*delta) back into the constant-current region that
-//   has nothing to do with the programmed current -- fine for a 1 A source,
-//   fatal for a 1 nA one. Scaling the knee to |iset| makes the model behave
-//   identically across ten decades of programmed current.
+// Why the rails are NETS, not parameters:
+//   A compliance window is set by the output stage's supplies. As parameters it
+//   was a pair of numbers that could not track a rail that droops, ramps, or
+//   is being swept -- the "no supply-referred headroom" limitation this model
+//   used to carry. As `input electrical` they are read, never loaded, so the
+//   block presents infinite impedance to whatever drives them, and the
+//   enclosing circuit owns the rails (separation of concerns: a model never
+//   contains its own drive sources).
 //
-// Parameter shape -- the forceable form (see
-// ../../../.claude/skills/verilog-ams/pitfalls/parameters.md, "`generic_*`,
-// forceable form"):
-//   `param_<x>` is an ELABORATION-TIME DEFAULT and nothing else. It is not the
-//   instantiation-facing API -- no caller writes `.param_rout(...)`. Each one
-//   carries a `from` value range, so a bad default is caught at elaboration
-//   rather than reported at t=0 (LRM-2023 3.4.2). A body-level
-//   `parameter_declaration` is not the `value_range`-inside-`#( ... )`
-//   construct of symphony_deviations.md row 1, so the range is safe here.
+//   The convergence cost, and what pays it: two parameters could be checked
+//   once for `vlim_hi > vlim_lo`; two node voltages cannot. Worse, the
+//   ordering can fail TRANSIENTLY -- a Newton iterate may put V(vlim_lo) above
+//   V(vlim_hi) even when the converged solution is well ordered -- and an
+//   inverted window makes the lower-rail smoothmax fight the upper-rail
+//   smoothmin, which is a sign-inverted characteristic and a diverging solve.
+//   So the rails are PRE-ORDERED with the same smooth max/min before use:
+//         vhi_e = smoothmax(V(vlim_hi), V(vlim_lo))
+//         vlo_e = smoothmin(V(vlim_hi), V(vlim_lo))
+//   which makes vhi_e >= vlo_e an identity at every iterate, not a hypothesis.
+//   It also makes the window width hypot(dv, VKNEE_MIN) >= VKNEE_MIN > 0, so
+//   nothing downstream divides by a zero window. A crossed pair of rails now
+//   degrades to a narrow window at their crossing point instead of diverging.
 //
-//   The live value is the same-named `real` variable. Those are the knobs the
-//   STRATEGY note and the stimulus plan name (unprefixed, on purpose): they are
-//   seeded from the defaults at t=0 and are forceable mid-run, e.g.
-//   `force ifoo.rout = 1e5;` from whatever module owns the experiment.
+// Why `ismooth` is floored in the VOLTAGE domain too:
+//   Smoothing is specified in the CURRENT domain (`ismooth`, from
+//   `ismooth_rel*|iset|`), not the voltage domain. A voltage-domain knee (the
+//   usual tanh((V-vlim)/vknee) idiom) leaks a current gcomp*vknee^2/(4*delta)
+//   back into the constant-current region that has nothing to do with the
+//   programmed current -- fine for a 1 A source, fatal for a 1 nA one.
 //
-//   Two layers of guard, because the two layers catch different mistakes:
-//     - `from` on `param_<x>` bounds the compile-time default at elaboration.
-//     - `check_params()` re-validates the live values. It is called at the end
-//       of the seeding block -- which is what orders it after the copy, rather
-//       than racing it, since Verilog does not order two `initial` blocks
-//       (LRM-2023 8.5) -- and again from `always @(*)`, so a `force` that
-//       walks a value out of range is reported when it happens and not only at
-//       t=0.
+//   But the solver works in volts, and the knee's WIDTH IN VOLTS is
+//   ismooth*rcomp. With the old defaults (ismooth 1e-6 A, rcomp 10 mOhm) that
+//   was 10 nV against a `VOLTAGE_ABSTOL of 1 uV: Newton's iterates stopped
+//   moving two decades before they could resolve the corner, so every accepted
+//   iterate landed on one straight segment or the other and the solver saw an
+//   abrupt 0 -> gcomp conductance step. A model written specifically to avoid a
+//   hard min() was behaving as one. Hence the floor `ismooth >= VKNEE_MIN *
+//   gcomp`, which is what VKNEE_MIN was declared for and never used for.
+//
+//   That floor is also why `rcomp` now defaults to 1 Ohm rather than 10 mOhm.
+//   The floor demands ismooth >= VKNEE_MIN/rcomp, so the fractional corner
+//   error is at least VKNEE_MIN/(2*rcomp*|iset|): at 10 mOhm that is 50% of a
+//   1 mA setpoint -- an accurate clamp and a convergent one were mutually
+//   exclusive. At 1 Ohm it is 0.5%, and 0.1-10 Ohm is what a real compliance
+//   regulator looks like anyway. 10 mOhm was never a physical number.
 //
 // LRM/Symphony features used (clauses verified against docs/lrm/, see
 // scripts/lrm_cite_check.py):
@@ -84,10 +114,21 @@
 //   value ranges   LRM-2023 3.4.2: "Brackets, [ and ], indicate inclusion of
 //                  the end points in the value range." The bound on every
 //                  `param_<x>` default.
+//   analog function  LRM-2023 4.7: "An analog user-defined function declaration
+//                  shall begin with the keywords analog function". Used for
+//                  smoothmin/smoothmax -- pure arithmetic, so it violates none
+//                  of the clause's restrictions (no access functions, no
+//                  filters, no contributions). The clause's own Example 1 is a
+//                  max-of-two-potentials helper.
+//   hypot()        LRM-2023 4.4 math functions -- the radicand, computed
+//                  without forming d*d.
+//   initial_step   LRM-2023 5.10 -- the once-per-analysis consistency checks,
+//                  which is where a rail-vs-smoothing relation has to live now
+//                  that the rails are nets rather than parameters.
 //   transition()   LRM-2023 4.5.8: "transition() smooths out piecewise
 //                  constant waveforms" -- applied to the enable at its point
 //                  of use, and to every forceable value that reaches the
-//                  contribution (see below).
+//                  contribution.
 //   ddt()          LRM-2023 4.5.3: "The ddt operator computes the time
 //                  derivative of its argument" -- the output capacitance.
 //   connect module LRM-2023 7.8, automatic insertion for the `en` wire; no
@@ -98,6 +139,32 @@
 //                  ../../../.claude/skills/verilog-ams/symphony_deviations.md
 //                  row 2.
 //
+// Parameter shape -- the forceable form (see
+// ../../../.claude/skills/verilog-ams/pitfalls/parameters.md, "`generic_*`,
+// forceable form"):
+//   `param_<x>` is an ELABORATION-TIME DEFAULT and nothing else. It is not the
+//   instantiation-facing API -- no caller writes `.param_rout(...)`. Each one
+//   carries a `from` value range, so a bad default is caught at elaboration
+//   rather than reported at t=0. A body-level `parameter_declaration` is not
+//   the `value_range`-inside-`#( ... )` construct of symphony_deviations.md
+//   row 1, so the range is safe here.
+//
+//   The live value is the same-named `real` variable. Those are the knobs the
+//   STRATEGY note and the stimulus plan name (unprefixed, on purpose): they are
+//   seeded from the defaults at t=0 and are forceable mid-run, e.g.
+//   `force ifoo.rout = 1e5;` from whatever module owns the experiment.
+//
+//   Three layers of guard, because each catches what the others cannot:
+//     - `from` on `param_<x>` bounds the compile-time default at elaboration.
+//     - `check_params()` re-validates the live values. It is called at the end
+//       of the seeding block -- which is what orders it after the copy, rather
+//       than racing it, since Verilog does not order two `initial` blocks
+//       (LRM-2023 8.5) -- and again from `always @(*)`, so a `force` that
+//       walks a value out of range is reported when it happens.
+//     - `@(initial_step)` inside the analog block checks the relations that
+//       involve the rail NETS, which no digital guard can see, and which are
+//       the ones that silently produce a wrong answer rather than a NaN.
+//
 // Deliberately NO `$discontinuity`: every value that can step -- which, in the
 // forceable form, is every live variable -- reaches the contribution through a
 // `transition()` first, so nothing downstream of this comment steps. A forced
@@ -105,26 +172,36 @@
 // argument of `ddt()`, where it differentiates into an impulse) is something
 // the solver can only chase by collapsing the timestep. These values are
 // piecewise constant by construction, which is exactly transition()'s domain.
+// The rail NETS are excluded: they are genuine continuous-time signals and are
+// meant to be swept or ramped, so smoothing them would be wrong.
 //
 // Limitations:
 //   - `rcomp` is a lumped compliance-regulator output resistance; there is no
 //     compliance-loop dynamics (no bandwidth, no overshoot on entering
 //     compliance, no recovery time leaving it). Entering compliance here is
 //     instantaneous up to the node time constant rcomp*cout.
-//   - No supply ports and no supply-referred headroom: the compliance window
-//     is a pair of parameters, not a function of a rail node. Reference it to
-//     your actual rails when you instantiate.
 //   - `rout` is a fixed linear Norton resistance -- no Early-effect curvature,
 //     no rout degradation near the rails.
+//   - `imax` is a hard magnitude ceiling, not a foldback: the block holds imax
+//     indefinitely rather than retreating, and there is no thermal limit.
 //   - No noise, no temperature coefficient, no mismatch.
+//   - `vlim_hi` and `vlim_lo` are read, never loaded. They must be DRIVEN by
+//     the enclosing circuit; a floating rail net is a singular node, and that
+//     is the caller's error to fix, not something this model can absorb.
 //   - `n` still needs a DC path to ground in the enclosing circuit; `rout`
 //     ties p to n, not to any global reference.
+//   - A capacitive-only load puts the DC operating point AT the compliance
+//     rail (the cap is open at DC, so the block is unloaded and rails). Use an
+//     `.ic`/nodeset or a bleed resistor if a transient should start elsewhere.
+//   - Two of these in parallel do not sum their currents once the lower
+//     `vlim_hi` rails: the node clamps at min(vlim_hi) and the lower instance
+//     absorbs the difference. Physically right, routinely surprising.
 
 //
-// Symphony: not yet elaborated. No simulator has run this file — the repo
-// has no compile step, so "passes every check" means it satisfies the
-// structural and citation rules, NOT that Symphony accepts it. Update this
-// line to `// Symphony: elaborated <YYYY-MM-DD>, <version>` once it has.
+// Symphony: elaborated 2026-08-05. Compiles and runs; the tool version was not
+// recorded. Every structural and citation check in scripts/ also passes, but
+// those prove the repo's rules, not simulator acceptance -- this line is the
+// only claim about the latter.
 
 `timescale 1ns / 1ps
 
@@ -132,13 +209,27 @@
 `include "constants.vams"
 
 module generic_vlim_isource (
-    p, n, en
+    p, n, vlim_hi, vlim_lo, en
 );
 
 inout p, n;
 electrical p, n;
 
+// Compliance rails, read as potentials and never loaded -- see the header for
+// why these are nets rather than parameters, and what it costs.
+input vlim_hi, vlim_lo;
+electrical vlim_hi, vlim_lo;
+
 input wire en;
+
+// Solver-resolution constants, derived from the standard electrical natures
+// (LRM-2023 Annex D D.1: flow abstol 1e-12 A, potential abstol 1e-6 V). These
+// are the only place this module assumes anything about the solver; tighten them
+// together if a low-current design tightens the natures.
+localparam real IABSTOL     = 1e-12;
+localparam real VABSTOL     = 1e-6;
+localparam real ISMOOTH_MIN = 10.0 * IABSTOL;  // below this the smoothing is unresolvable in amps
+localparam real VKNEE_MIN   = 10.0 * VABSTOL;  // below this the knee is unresolvable in VOLTS, which is the domain Newton works in
 
 // ---------------------------------------------------------------------------
 // Elaboration-time defaults. See the header: `param_<x>` is a default, not the
@@ -147,11 +238,10 @@ input wire en;
 // reach a division.
 // ---------------------------------------------------------------------------
 parameter real param_iset        = 1e-3  from [-inf:inf]; // programmed output current [A], out of p; negative sinks. unbounded: any real is valid
-parameter real param_vlim_hi     = 3.0   from [-inf:inf]; // upper compliance limit on V(p,n) [V]; must be > vlim_lo (checked at runtime -- a relation between two parameters is not a value_range)
-parameter real param_vlim_lo     = -3.0  from [-inf:inf]; // lower compliance limit on V(p,n) [V]; must be < vlim_hi (likewise)
 parameter real param_rout        = 1e6   from (0:inf);    // Norton output resistance in the constant-current region [Ohm]
-parameter real param_rcomp       = 10e-3 from (0:inf);    // compliance-regulator output resistance [Ohm]
+parameter real param_rcomp       = 1.0   from (0:inf);    // compliance-regulator output resistance [Ohm]; 0.1-10 is physical, and see the header on why 10m is not
 parameter real param_cout        = 1e-12 from [0:inf);    // output capacitance p->n [F]
+parameter real param_imax        = 100e-3 from (0:inf);   // magnitude ceiling on delivered current [A]; must exceed |iset|
 parameter real param_ismooth_abs = 1e-12 from (0:inf);    // absolute floor on the corner-smoothing current [A]
 parameter real param_ismooth_rel = 1e-3  from [0:inf);    // corner smoothing as a fraction of |iset|
 parameter real param_trise       = 1e-9  from (0:inf);    // enable turn-on edge [s]
@@ -160,11 +250,10 @@ parameter real param_tsmooth     = 1e-9  from (0:inf);    // edge applied to a F
 
 // Live values -- forceable mid-run, and the names the docs and stimulus plan use.
 real iset;        // programmed output current [A], out of p; negative sinks
-real vlim_hi;     // upper compliance limit on V(p,n) [V]; must be > vlim_lo
-real vlim_lo;     // lower compliance limit on V(p,n) [V]; must be < vlim_hi
 real rout;        // Norton output resistance in the constant-current region [Ohm]; must be > 0
 real rcomp;       // compliance-regulator output resistance [Ohm]; must be > 0
 real cout;        // output capacitance p->n [F]; must be >= 0
+real imax;        // magnitude ceiling on delivered current [A]; must be > |iset|
 real ismooth_abs; // absolute floor on the corner-smoothing current [A]; must be > 0
 real ismooth_rel; // corner smoothing as a fraction of |iset|; must be >= 0
 real trise;       // enable turn-on edge [s]; must be > 0
@@ -177,46 +266,85 @@ real tsmooth;     // forced-change edge [s]; must be > 0
 real rout_u;   // rout bounded at the point of use [Ohm]
 real rcomp_u;  // rcomp bounded at the point of use [Ohm]
 real cout_u;   // cout bounded at the point of use [F]
+real imax_u;   // imax bounded at the point of use [A]
 real iset_s;   // iset, smoothed against a forced step [A]
-real vhi_s;    // vlim_hi, smoothed [V]
-real vlo_s;    // vlim_lo, smoothed [V]
 real gout_s;   // 1/rout, smoothed [S]
 real gcomp_s;  // 1/rcomp, smoothed -- slope of both rail-regulator lines [S]
 real cout_s;   // cout, smoothed [F]
+real imax_s;   // imax, smoothed [A]
+real vhi_e;    // upper rail after pre-ordering [V]
+real vlo_e;    // lower rail after pre-ordering [V]
+real vwin;     // compliance window width, >= VKNEE_MIN by construction [V]
 real iset_mag; // |iset_s| [A]
 real ismooth;  // corner-smoothing current [A]
 real vpn;      // terminal voltage [V]
-real ien;      // enable-gated programmed current [A]
 real ihi;      // upper-rail regulator line [A]
 real ilo;      // lower-rail regulator line [A]
 real isrc;     // delivered current, out of p [A]
-real d;        // line separation, argument of the smoothing sqrt [A]
+real ken;      // enable multiplier, 0..1
+
+// ---------------------------------------------------------------------------
+// Smooth min/max, min-anchored. See the header for why this form rather than
+// 0.5*(a+b-+sqrt(...)): the direct form subtracts two rail-sized currents to
+// produce a setpoint-sized answer, and its error floor is one ulp of the large
+// operand. This form computes only the small correction.
+//
+// The hard min()/max() inside is deliberate and does NOT reintroduce a
+// derivative discontinuity: the correction term carries an equal and opposite
+// kink in |d| at d = 0, so the sum is C1 even though neither term is. The
+// denominator is >= eps > 0, so there is no divide-by-zero and no
+// negative-radicand path.
+//
+// Analog functions may not use access functions, filters, or contributions
+// (LRM-2023 4.7); these are pure arithmetic, so they qualify.
+// ---------------------------------------------------------------------------
+analog function real smoothmin;
+    input a, b, eps;
+    real a, b, eps;
+    real d;
+    begin
+        d = a - b;
+        smoothmin = min(a, b) - 0.5 * eps * eps / (abs(d) + hypot(d, eps));
+    end
+endfunction
+
+analog function real smoothmax;
+    input a, b, eps;
+    real a, b, eps;
+    real d;
+    begin
+        d = a - b;
+        smoothmax = max(a, b) + 0.5 * eps * eps / (abs(d) + hypot(d, eps));
+    end
+endfunction
 
 // One validator, two call sites. Taking the values as arguments rather than
 // reading the module variables directly is what makes `always @(*)` work: the
 // implicit sensitivity list comes from the reads at the CALL SITE, and @(*)
 // does not see reads that happen inside a task body.
 //
+// The rail relation is NOT checked here -- V(vlim_hi) and V(vlim_lo) are nets,
+// invisible to a digital guard. That check lives in `@(initial_step)` below.
+//
 // $error rather than a substituted default: a bad value is a configuration
 // mistake, not a recoverable runtime state. Note LRM-2023 Table 9-4 marks
 // $error as unsupported in the digital context (analog only); Questa accepts it
 // here because IEEE 1800 defines it as a digital severity task, and the rest of
 // this repo relies on the same. Portability caveat, not a live defect.
-task check_params(input real t_iset,        input real t_vlim_hi,
-                  input real t_vlim_lo,     input real t_rout,
+task check_params(input real t_iset,        input real t_rout,
                   input real t_rcomp,       input real t_cout,
-                  input real t_ismooth_abs, input real t_ismooth_rel,
-                  input real t_trise,       input real t_tfall,
-                  input real t_tsmooth);
+                  input real t_imax,        input real t_ismooth_abs,
+                  input real t_ismooth_rel, input real t_trise,
+                  input real t_tfall,       input real t_tsmooth);
     begin
-        if (t_vlim_hi <= t_vlim_lo)
-            $error("generic_vlim_isource %m: vlim_hi=%g must be > vlim_lo=%g", t_vlim_hi, t_vlim_lo);
         if (t_rout <= 0.0)
             $error("generic_vlim_isource %m: rout=%g out of range (0:inf)", t_rout);
         if (t_rcomp <= 0.0)
             $error("generic_vlim_isource %m: rcomp=%g out of range (0:inf)", t_rcomp);
         if (t_cout < 0.0)
             $error("generic_vlim_isource %m: cout=%g out of range [0:inf)", t_cout);
+        if (t_imax <= 0.0)
+            $error("generic_vlim_isource %m: imax=%g out of range (0:inf)", t_imax);
         if (t_ismooth_abs <= 0.0)
             $error("generic_vlim_isource %m: ismooth_abs=%g out of range (0:inf)", t_ismooth_abs);
         if (t_ismooth_rel < 0.0)
@@ -227,6 +355,10 @@ task check_params(input real t_iset,        input real t_vlim_hi,
             $error("generic_vlim_isource %m: tfall=%g out of range (0:inf)", t_tfall);
         if (t_tsmooth <= 0.0)
             $error("generic_vlim_isource %m: tsmooth=%g out of range (0:inf)", t_tsmooth);
+        // A ceiling below the setpoint means the source cannot deliver what it
+        // was programmed to deliver -- silently, since the clamp is smooth.
+        if (t_imax <= abs(t_iset))
+            $error("generic_vlim_isource %m: imax=%g must exceed |iset|=%g", t_imax, abs(t_iset));
         if (t_iset != t_iset)
             $error("generic_vlim_isource %m: iset is NaN");
     end
@@ -236,17 +368,16 @@ endtask
 // block on purpose: it is the only thing that orders the check after the copy.
 initial begin
     iset        = param_iset;
-    vlim_hi     = param_vlim_hi;
-    vlim_lo     = param_vlim_lo;
     rout        = param_rout;
     rcomp       = param_rcomp;
     cout        = param_cout;
+    imax        = param_imax;
     ismooth_abs = param_ismooth_abs;
     ismooth_rel = param_ismooth_rel;
     trise       = param_trise;
     tfall       = param_tfall;
     tsmooth     = param_tsmooth;
-    check_params(iset, vlim_hi, vlim_lo, rout, rcomp, cout,
+    check_params(iset, rout, rcomp, cout, imax,
                  ismooth_abs, ismooth_rel, trise, tfall, tsmooth);
 end
 
@@ -254,7 +385,7 @@ end
 // reported when it happens rather than never. @(*) does not self-trigger at
 // t=0, which is why the seeding block calls the task itself.
 always @(*)
-    check_params(iset, vlim_hi, vlim_lo, rout, rcomp, cout,
+    check_params(iset, rout, rcomp, cout, imax,
                  ismooth_abs, ismooth_rel, trise, tfall, tsmooth);
 
 analog begin
@@ -269,6 +400,7 @@ analog begin
     rout_u  = (rout  > 0.0) ? rout  : param_rout;
     rcomp_u = (rcomp > 0.0) ? rcomp : param_rcomp;
     cout_u  = (cout >= 0.0) ? cout  : param_cout;
+    imax_u  = (imax  > 0.0) ? imax  : param_imax;
 
     // Every forceable value that reaches the contribution passes through
     // transition() first -- see `Deliberately NO $discontinuity` in the header.
@@ -276,42 +408,99 @@ analog begin
     // V-dependence and no derivative discontinuity: to the solver the
     // characteristic is as smooth as it was before.
     iset_s  = transition(iset,          0, tsmooth, tsmooth);
-    vhi_s   = transition(vlim_hi,       0, tsmooth, tsmooth);
-    vlo_s   = transition(vlim_lo,       0, tsmooth, tsmooth);
     gout_s  = transition(1.0 / rout_u,  0, tsmooth, tsmooth);
     gcomp_s = transition(1.0 / rcomp_u, 0, tsmooth, tsmooth);
     cout_s  = transition(cout_u,        0, tsmooth, tsmooth);
+    imax_s  = transition(imax_u,        0, tsmooth, tsmooth);
+
+    // Pre-order the rails. This is what makes vhi_e >= vlo_e an identity at
+    // every Newton iterate rather than a hypothesis about the solution, and it
+    // is the whole convergence story for rail-referred compliance -- see the
+    // header. The rails themselves are NOT transition()-smoothed: they are
+    // genuine continuous-time signals, meant to be swept and ramped.
+    vhi_e = smoothmax(V(vlim_hi), V(vlim_lo), VKNEE_MIN);
+    vlo_e = smoothmin(V(vlim_hi), V(vlim_lo), VKNEE_MIN);
+    vwin  = vhi_e - vlo_e;    // == hypot(dv, VKNEE_MIN) >= VKNEE_MIN > 0
 
     // Corner smoothing tracks the programmed current so the model behaves the
     // same at 1 nA and at 1 A; the absolute floor keeps it nonzero (and so the
-    // sqrt differentiable) when iset is 0.
-    iset_mag = (iset_s >= 0.0) ? iset_s : -iset_s;
-    ismooth  = (ismooth_abs > ismooth_rel * iset_mag) ? ismooth_abs : ismooth_rel * iset_mag;
+    // correction term's denominator nonzero) when iset is 0.
+    iset_mag = abs(iset_s);
+    ismooth  = max(ismooth_abs, ismooth_rel * iset_mag);
+    // Floor 1: below ~10 ulp of IABSTOL the smoothing is not resolvable in amps.
+    ismooth  = max(ismooth, ISMOOTH_MIN);
+    // Floor 2, the one that matters: the knee's width in VOLTS is
+    // ismooth*rcomp, and Newton stops moving at `VOLTAGE_ABSTOL. Without this
+    // the corner is narrower than the solver can sample and the model behaves
+    // as the hard min() it was written to avoid. See the header.
+    ismooth  = max(ismooth, VKNEE_MIN * gcomp_s);
+
+    // Relations that involve the rail NETS, checked once per analysis. $error is
+    // sanctioned in the analog context (LRM-2023 Table 9-4), which is exactly
+    // where these have to live now that the rails are not parameters.
+    @(initial_step) begin
+        // The knee must be narrow compared with the window it rounds off.
+        // Violated, the lower-rail smoothmax lifts the result above the
+        // upper-rail line -- the clamp stops clamping, and far enough past it
+        // the delivered current changes sign. Reachable with ordinary-looking
+        // values (iset=1 A, rcomp=1 kOhm, default ismooth_rel), which is why
+        // this is an error and not a comment.
+        if (ismooth * rcomp_u > 0.1 * vwin)
+            $error("generic_vlim_isource %m: knee width %g V exceeds 10%% of the compliance window %g V — raise rcomp, lower ismooth_rel, or widen the rails",
+                   ismooth * rcomp_u, vwin);
+        // The knees sit at vlim -+ rcomp*isrc, so a large iset*rcomp shifts the
+        // whole characteristic instead of just rounding its corners.
+        if (iset_mag * rcomp_u > 0.1 * vwin)
+            $error("generic_vlim_isource %m: |iset|*rcomp = %g V exceeds 10%% of the compliance window %g V — the flat region is displaced, not merely rounded",
+                   iset_mag * rcomp_u, vwin);
+        // Not fatal, but the corner is then coarse enough to matter: see the
+        // header on why rcomp = 10 mOhm forces this.
+        if (ismooth > 0.1 * iset_mag && iset_mag > 0.0)
+            $warning("generic_vlim_isource %m: corner smoothing %g A is over 10%% of |iset|=%g A — rcomp=%g is too stiff for a resolvable knee",
+                     ismooth, iset_mag, rcomp_u);
+    end
 
     vpn = V(p, n);
 
-    // en === 1'b1 falls through to "off" on x/z: an unresolved digital side
-    // must not silently energize an output stage.
-    ien = iset_s * transition((en === 1'b1) ? 1.0 : 0.0, 0, trise, tfall);
-
     // The two rail-regulator operating lines [A]. Both have slope -gcomp in
     // V(p,n): far inside the compliance window they are enormous (positive for
-    // ihi, negative for ilo) and the envelopes below select `ien` untouched.
-    ihi = (vhi_s - vpn) * gcomp_s;
-    ilo = (vlo_s - vpn) * gcomp_s;
+    // ihi, negative for ilo) and the envelopes below select `iset_s` untouched.
+    ihi = (vhi_e - vpn) * gcomp_s;
+    ilo = (vlo_e - vpn) * gcomp_s;
 
-    // smoothmin(ien, ihi): hand over to the upper-rail regulator as V(p,n)
-    // rises toward vlim_hi. Settles at V(p,n) = vlim_hi - rcomp*isrc, where
-    // isrc is the DELIVERED current -- which in compliance is less than iset,
-    // so iset*rcomp is an upper bound on the offset, reached only at the knee.
-    d    = ien - ihi;
-    isrc = 0.5 * (ien + ihi - sqrt(d*d + ismooth*ismooth));
+    // Hand over to the upper-rail regulator as V(p,n) rises toward the upper
+    // rail. Settles at V(p,n) = vhi_e - rcomp*isrc, where isrc is the DELIVERED
+    // current -- which in compliance is less than iset, so iset*rcomp is an
+    // upper bound on the offset, reached only at the knee.
+    isrc = smoothmin(iset_s, ihi, ismooth);
 
-    // smoothmax(isrc, ilo): the mirror case -- the external circuit dragging
-    // V(p,n) below vlim_lo, where the block must source (or stop sinking) to
-    // hold the lower rail.
-    d    = isrc - ilo;
-    isrc = 0.5 * (isrc + ilo + sqrt(d*d + ismooth*ismooth));
+    // The mirror case: the external circuit dragging V(p,n) below the lower
+    // rail, where the block must source (or stop sinking) to hold it. vhi_e >=
+    // vlo_e is an identity after the pre-ordering, so this cannot undo the
+    // upper clamp.
+    isrc = smoothmax(isrc, ilo, ismooth);
+
+    // Current limit. A real output stage saturates; an ideal Thevenin rail does
+    // not, and an unbounded rail line means a node parked far off-rail draws
+    // kiloamps -- which lands in the same matrix as picoamp residuals and reads
+    // as a solver failure rather than the netlist error it is. Applied to the
+    // COMPOSED characteristic, so inside the window (|isrc| = |iset| < imax) it
+    // is inert, and beyond a rail isrc saturates instead of growing linearly.
+    // Both clamps are against V-independent bounds, so monotonicity survives.
+    isrc = smoothmin(isrc,  imax_s, ismooth);
+    isrc = smoothmax(isrc, -imax_s, ismooth);
+
+    // The enable gates the WHOLE envelope, not just the programmed current.
+    // Gating only `iset` left the rail regulators live, so a disabled instance
+    // was still a rcomp-stiff voltage clamp: at en=0 and V(p,n) one rail-width
+    // past a rail it sank the full imax. A disabled source must be high-Z, and
+    // a disabled instance sharing a node with a live one must not fight it.
+    // ken >= 0, so this cannot turn a non-increasing characteristic increasing.
+    //
+    // en === 1'b1 falls through to "off" on x/z: an unresolved digital side
+    // must not silently energize an output stage.
+    ken  = transition((en === 1'b1) ? 1.0 : 0.0, 0, trise, tfall);
+    isrc = ken * isrc;
 
     // Sign convention: I(p,n) is the current flowing INTO p through the
     // branch, so sourcing `isrc` out of p is a contribution of -isrc.

@@ -13,7 +13,7 @@ the rest stand in for a SPICE subcircuit and own a complete parameter set in a
 
 | Model | Class | Kind | Purpose |
 |-------|-------|------|---------|
-| [`generic_vlim_isource`](generic_vlim_isource.vams) | analog | `generic_*` | voltage-limited (compliance-limited) current source, two-terminal, conservative |
+| [`generic_vlim_isource`](generic_vlim_isource.vams) | analog | `generic_*` | voltage-limited (compliance-limited) current source, two-terminal, conservative, with rail-referred compliance |
 | [`generic_clkgen`](generic_clkgen.vams) | converters | `generic_*` | gated digital clock source (enable -> periodic clk) |
 | [`generic_latch`](generic_latch.vams) | converters | `generic_*` | level-sensitive SR (set/reset) latch, all-digital, behavioral. Defaults tuned to match a cross-coupled 2-NOR implementation |
 | [`generic_sr_nonoverlap`](generic_sr_nonoverlap.vams) | converters | `generic_*` | SR-latch two-phase non-overlapping clock generator (clk -> phi1, phi2) |
@@ -28,16 +28,17 @@ the rest stand in for a SPICE subcircuit and own a complete parameter set in a
 |------|-----------|------------------|
 | `p` | inout | `electrical` |
 | `n` | inout | `electrical` |
+| `vlim_hi` | input | `electrical` |
+| `vlim_lo` | input | `electrical` |
 | `en` | input | `wire` |
 
 | Parameter | Default | Range |
 |-----------|---------|-------|
 | `param_iset` | `1e-3` | `from [-inf:inf]` |
-| `param_vlim_hi` | `3.0` | `from [-inf:inf]` |
-| `param_vlim_lo` | `-3.0` | `from [-inf:inf]` |
 | `param_rout` | `1e6` | `from (0:inf)` |
-| `param_rcomp` | `10e-3` | `from (0:inf)` |
+| `param_rcomp` | `1.0` | `from (0:inf)` |
 | `param_cout` | `1e-12` | `from [0:inf)` |
+| `param_imax` | `100e-3` | `from (0:inf)` |
 | `param_ismooth_abs` | `1e-12` | `from (0:inf)` |
 | `param_ismooth_rel` | `1e-3` | `from [0:inf)` |
 | `param_trise` | `1e-9` | `from (0:inf)` |
