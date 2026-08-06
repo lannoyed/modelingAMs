@@ -101,6 +101,20 @@ usable, and that the row boundaries behave.
    row produces a singular matrix at `t = 0`. `iset` = 0 must not trigger the
    downrange warning.
 
+9b. **The force block covers every core value.** Probe `u_core.ismooth_rel` and
+   `u_core.cout` at `t > 0` and confirm they read **0** and **200 pF**, not the
+   core's own defaults of 1e-3 and 1 pF. Because there are no parameter
+   overrides, anything the wrapper forgets to `force` silently keeps the core's
+   default — this already happened once, and at row 6 it made smoothing 5× too
+   large (1e-6 A instead of 2e-7 A). Re-run this probe whenever a parameter is
+   added to the core.
+
+9c. **The ladder assertion.** Edit one `RANGE_FS` literal to a non-decade value
+   (say row 6 → 2e-3) and confirm the `@(initial_step)` assertion errors. The
+   digital checks derive full scale as `10^(idx−9)` because they cannot read the
+   table; this assertion is the only thing tying the two statements of the ladder
+   together.
+
 10. **Out-of-range index at elaboration.** `param_range_idx` = 11 or −1.
     Expected: rejected at **elaboration** by `from [0:10]`, before any simulation
     runs. Distinct from the forced case in sequence 8, which cannot be caught that

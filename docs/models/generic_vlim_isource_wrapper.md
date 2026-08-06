@@ -42,31 +42,64 @@ nothing.
 | `en` | `input` | `wire` | enable is a logic decision |
 
 ## Analog/digital split
-**No `analog` block and no contributions.** Pure composition: all physics is in
-the core.
+**No contributions and no node access** — the module is pure composition, all
+physics in the core. It does have an `analog` block, but only because three
+Symphony restrictions force the work to be split across the domain boundary.
+All three were reproduced as compile errors on 2026-08-05; none is an LRM rule.
 
-On the digital side, the same shape as the core: one `initial` block seeds the
-live values, calls `select_row()` and then `check_range()` — in that order,
-inside one block, which is what orders them rather than racing (Verilog does not
-order two `initial` blocks, LRM-2023 §8.5) — and an `always @(*)` repeats both so
-a forced `range_idx` or `iset` is followed and re-checked.
+| Restriction | Consequence here |
+|---|---|
+| *"Parameter arrays are not supported in digital block"* | the table can be indexed **only** from `analog`, so the row lookup lives there rather than in a task |
+| a function may be called only from the digital domain | the index clamp cannot be a function called from `analog`; it is inlined |
+| `#(.param_x(ARRAY[idx]))` is rejected | **no parameter overrides at all** — every value the core needs arrives by `force` |
 
-The row reaches the core two ways, deliberately. `#( ... )` overrides resolve at
-elaboration so the core starts on the selected row with its `from` ranges checked
-against real values; `force` is a procedural continuous assignment (§8.5) so the
-core's live values **track** `ROW_*` for the whole run. Without the second, a
-forced `range_idx` would never reach the physics and the `ROW_*` variables would
-be decoration.
+**Digital:** an `initial` block seeds the live values and then calls
+`check_range()` — in that order, inside one block, which is what orders them
+rather than racing (Verilog does not order two `initial` blocks, LRM-2023 §8.5)
+— and an `always @(*)` repeats the call so a forced `range_idx` or `iset` is
+re-checked when it moves.
 
-`select_row()` bounds the index at the point of use, not only where it is seeded
-— the same rule the core applies to its divisors, and for the same reason: a
-`force` at t=5 µs never passes the t=0 guard, and an out-of-bounds array read is
-undefined rather than merely wrong.
+**Analog:** clamps the index, reads the row into `ROW_*`, and asserts at
+`@(initial_step)` that the table still matches the arithmetic ladder the digital
+checks assume. Reading `range_idx` here makes the analog block implicitly
+sensitive to it (§8.5), which is what makes a forced range change propagate.
+
+**The core is driven entirely by `force`**, a procedural continuous assignment
+(§8.5), so its live values *track* `ROW_*` for the whole run rather than sampling
+once.
+
+### The two consequences worth knowing before editing this file
+
+**Anything not forced silently keeps the core's default.** With no overrides
+available, that is not a stylistic point — it already bit this file once.
+`ismooth_rel` stayed at the core's `1e-3` instead of `0`, making smoothing 5×
+too large at row 6 (1e-6 A instead of 2e-7 A) and reintroducing exactly the
+setpoint dependence the table exists to remove; `cout` stayed at 1 pF instead of
+200 pF. Both are now forced, along with every other live value. **Add a
+parameter to the core and it must be added to the force block too.**
+
+**The checks cannot read the table**, so they derive full scale as
+`FS = 10^(idx−9)` — bit-exact against the literals (verified: max relative
+deviation 0.000e+00) because the ladder is decades by construction. That is a
+second statement of the ladder's structure, so the analog block asserts the two
+forms still agree. Make the rows non-decade and the assertion fires, rather than
+the checks drifting in silence.
+
+### What each check catches
+
+| Check | Domain | Fires when |
+|---|---|---|
+| `range_idx` in `[0:10]` | digital, runtime | a **forced** index goes out of bounds; the analog clamp keeps the run alive on the nearest row |
+| `from [0:10]` on `param_range_idx` | elaboration | a bad index at build time — the stronger guard, but blind to a force |
+| `\|iset\| ≤ 1.05·FS` | digital, runtime | setpoint above the row's overrange ceiling |
+| `\|iset\| ≥ FS/10` (warning) | digital, runtime | more than a decade below full scale — a real instrument would downrange |
+| `\|iset\| ≥ CURRENT_ABSTOL/reltol` | digital, runtime | below 1 nA, which no row can represent |
+| ladder is decades, `imax = 1.05·FS`, row values positive | analog, `initial_step` | the table and the checks' arithmetic have diverged |
 
 ## Composition
-One `generic_vlim_isource`, unmodified, with named parameter overrides drawn from
-the selected row. The core's parameters are body-declared, and LRM-2023 §6.3
-makes those overridable by name — nothing requires an ANSI header.
+One `generic_vlim_isource`, unmodified, instantiated **bare** — no parameter
+overrides, because an array element is rejected in an override expression. The
+core's live values are driven by `force` from the wrapper instead.
 
 ## Pattern
 **Factory** — an index selects a coherent parameter set. Placing it here rather
@@ -175,6 +208,10 @@ None of its own: `en` is forwarded as a `wire` and the core does the
   100 fA on 2 nA, 5 µA on 100 mA, both 5e-5 of FS). It would force `vreg > 1 V`.
   `ismooth` is a *numerical* knob, not the instrument's resolution; the core
   header already says so, and conflating them is an error.
+- **Instantiation parameter overrides for the row values.** Not a choice —
+  Symphony rejects an array element in an override expression. Worth recording
+  because the workaround (force everything) has a failure mode overrides do not:
+  a value you forget to force keeps the core's default silently.
 - **A *static* `range_idx`, with the caller forcing `u_core.*` by hand.** What
   the first revision of this file did, and it was wrong. The reasoning that led
   there was sound as far as it went — an instantiation override resolves at
