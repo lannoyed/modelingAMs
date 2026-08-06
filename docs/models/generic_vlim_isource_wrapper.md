@@ -43,8 +43,25 @@ nothing.
 
 ## Analog/digital split
 **No `analog` block and no contributions.** Pure composition: all physics is in
-the core. One `initial` block holds the three range-consistency checks, which are
-relations between a parameter and a table row that no `from` clause can express.
+the core.
+
+On the digital side, the same shape as the core: one `initial` block seeds the
+live values, calls `select_row()` and then `check_range()` — in that order,
+inside one block, which is what orders them rather than racing (Verilog does not
+order two `initial` blocks, LRM-2023 §8.5) — and an `always @(*)` repeats both so
+a forced `range_idx` or `iset` is followed and re-checked.
+
+The row reaches the core two ways, deliberately. `#( ... )` overrides resolve at
+elaboration so the core starts on the selected row with its `from` ranges checked
+against real values; `force` is a procedural continuous assignment (§8.5) so the
+core's live values **track** `ROW_*` for the whole run. Without the second, a
+forced `range_idx` would never reach the physics and the `ROW_*` variables would
+be decoration.
+
+`select_row()` bounds the index at the point of use, not only where it is seeded
+— the same rule the core applies to its divisors, and for the same reason: a
+`force` at t=5 µs never passes the t=0 guard, and an out-of-bounds array read is
+undefined rather than merely wrong.
 
 ## Composition
 One `generic_vlim_isource`, unmodified, with named parameter overrides drawn from
@@ -158,10 +175,17 @@ None of its own: `en` is forwarded as a `wire` and the core does the
   100 fA on 2 nA, 5 µA on 100 mA, both 5e-5 of FS). It would force `vreg > 1 V`.
   `ismooth` is a *numerical* knob, not the instrument's resolution; the core
   header already says so, and conflating them is an error.
-- **A forceable `range_idx`.** An instantiation parameter override is resolved at
-  elaboration (LRM-2023 §6.3) and cannot change later, so a forceable index would
-  be a lie. Mid-run range changes go through `force` on the core's live values,
-  which the core already smooths.
+- **A *static* `range_idx`, with the caller forcing `u_core.*` by hand.** What
+  the first revision of this file did, and it was wrong. The reasoning that led
+  there was sound as far as it went — an instantiation override resolves at
+  elaboration (LRM-2023 §6.3) and cannot change later — but it treated the
+  override as the *only* channel to the core, so the range came out frozen. The
+  repo's forceable form exists precisely to move values at runtime by
+  hierarchical `force`, and `parameters.md` shows a **parent** doing it. The tell
+  was in the file itself: a header comment instructing the caller to
+  `force u_core.rcomp = ...`. If the caller must reach into the child's
+  internals, the wrapper encapsulates nothing. Now the wrapper does the forcing,
+  and `range_idx` is forceable like every other knob. Corrected 2026-08-05.
 - **`parameter` rather than `localparam` for the table.** Overridable array
   parameters are legal (§3.4.4) but a ladder is the instrument's definition, not
   a per-instance knob — and an array cannot carry a per-element `from`, so making

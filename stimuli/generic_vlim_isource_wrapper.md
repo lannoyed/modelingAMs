@@ -71,30 +71,48 @@ usable, and that the row boundaries behave.
    shunt-gating fix of 2026-08-05 the disabled instance shunted its row's `rout`
    and collapsed the live one by 3e7×. Then repeat with the enables swapped.
 
-8. **Mid-run range change.** The wrapper's `range_idx` is elaboration-time and
-   *cannot* change during a run, so drive this by forcing the core's live values:
-   `force u_core.rcomp`, `u_core.rout`, `u_core.imax`, `u_core.ismooth_abs` to
-   another row's values. First set `u_core.tsmooth` to something relay-like
-   (1 µs–1 ms), because the core's 1 ns default would command ten decades of node
-   time constant inside a nanosecond. Expected: a smooth transition with no
-   timestep collapse, and `|isrc|` never exceeding the larger of the two `imax`
-   values. Confirm also that attempting it via a `defparam` on `range_idx` does
-   *not* work — that is the design intent, not a bug.
+8. **Mid-run range change — the autorange sequence.** Force the wrapper's own
+   knob: `force iwrap.range_idx = 9;` mid-run. Expected: `ROW_*` follow within the
+   same timestep, the core's live values track them through the wrapper's
+   `force`s, and the delivered current lands on the new row's characteristic. This
+   is the sequence that proves the `force`-based drive works at all — with only
+   the `#( ... )` overrides the range would be frozen at elaboration and `ROW_*`
+   would be decoration.
+
+   Raise `iwrap.tsmooth` to something relay-like (1 µs–1 ms) **before** the switch:
+   the 1 ns default commands ten decades of node time constant inside a
+   nanosecond. Expected with a realistic edge: a smooth transition, no timestep
+   collapse, and `|isrc|` never exceeding the larger of the two `imax` values at
+   any instant (`transition()` is a monotone interpolator with no overshoot, so
+   this is a real bound, not a hope).
+
+   Also force `iwrap.iset` on its own, without changing range, and confirm the
+   downrange warning fires when it crosses FS/10 — the checks must follow a forced
+   setpoint, not only an elaboration-time one.
+
+   Finally, force `iwrap.range_idx` **out of bounds** (−1, 11). Expected: the
+   `$error` from `check_range`, *and* the `bound_idx` clamp keeping the array read
+   in range so the run continues on the nearest valid row rather than reading
+   undefined memory. This is the point-of-use guard, and it is the one an
+   elaboration-time `from [0:10]` cannot provide.
 
 9. **Every row elaborates.** Sweep `range_idx` 0…10 with `iset` = 0 and no load.
    A cheap smoke test that every literal in the table is well-formed and that no
    row produces a singular matrix at `t = 0`. `iset` = 0 must not trigger the
    downrange warning.
 
-10. **Out-of-range index.** `range_idx` = 11 or −1. Expected: rejected at
-    **elaboration** by `from [0:10]`, not at runtime — this is the one check in
-    the module that gets the stronger guard.
+10. **Out-of-range index at elaboration.** `param_range_idx` = 11 or −1.
+    Expected: rejected at **elaboration** by `from [0:10]`, before any simulation
+    runs. Distinct from the forced case in sequence 8, which cannot be caught that
+    way and is why `bound_idx` exists as well — two guards for two different
+    arrival paths, exactly as the core bounds its divisors both at seed time and
+    at point of use.
 
 ## Corners / parameter settings to exercise
 
 | Parameter | Corner values | Why |
 |---|---|---|
-| `range_idx` | every value 0…10 | sequence 1. The table is only as good as its worst row, and the bottom three (where `rout` is capped at `rout_max`) are the ones to distrust |
+| `range_idx` | every value 0…10, at elaboration **and** forced mid-run | sequences 1 and 8. The table is only as good as its worst row, and the bottom three (where `rout` is capped at `rout_max`) are the ones to distrust |
 | `iset` | FS, 0.9·FS, FS/10, FS/100, 0, negative, 1.02·FS | sequences 2, 4, 6. Negative on any row checks the sink path still works when `ismooth` comes from the range rather than the setpoint |
 | `V(vlim_hi)`, `V(vlim_lo)` | ±3 V, asymmetric (0/3.3), narrow (100 mV), crossed, and ramping | inherited from the core, but worth re-running on rows 0 and 10 — the `@(initial_step)` knee-vs-window check has a very different margin at `rcomp` = 5e7 Ω than at 5e-3 Ω |
 | `en` | clean 0/1, `x`, and staggered between two instances | sequence 7 |

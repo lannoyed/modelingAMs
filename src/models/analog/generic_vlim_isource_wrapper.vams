@@ -84,16 +84,34 @@
 // because it "never fed an equation" and belongs in the caller's naming.
 // `irange` is `tier` with arithmetic attached, so it lives here, not in the leaf.
 //
-// Parameter shape: body-declared parameters carrying `from` value ranges -- the
-// declaration half of pitfalls/parameters.md's forceable form, without the
-// `real` mirrors, because nothing here needs to move mid-run. An instantiation
-// parameter override is resolved at elaboration (LRM-2023 6.3) and cannot be
-// changed later, so a forceable `range_idx` would be a lie. To change range
-// DURING a run, force the core's live values directly:
-//     force u_core.rcomp = 50e-3/new_fs;  (and rout, imax, ismooth_abs)
-// The core already routes those through transition(), so the change is smooth --
-// though a real range change is relay-timed (us-ms), not the core's 1 ns
-// tsmooth, so set u_core.tsmooth accordingly first.
+// Parameter shape: the full forceable form of pitfalls/parameters.md. Every
+// caller-facing knob -- `range_idx`, `iset`, `trise`, `tfall`, `tsmooth` -- is a
+// `param_<x>` elaboration default copied into a same-named live variable that
+// can be forced mid-run, exactly as in the core.
+//
+//   `force iwrap.range_idx = 9;`   switches to the 1 A range DURING a run.
+//
+// The row values ROW_* are `real` variables too, recomputed by `select_row()`
+// from the table whenever `range_idx` changes -- at t=0 from the seeding block,
+// and thereafter from `always @(*)`.
+//
+// How the row reaches the core, and why it is NOT an instantiation override: an
+// override is resolved at elaboration (LRM-2023 6.3) and cannot change
+// afterwards, so overrides alone would freeze the range. The wrapper therefore
+// also `force`s the core's live values, which is a procedural continuous
+// assignment (LRM-2023 8.5) -- so the core TRACKS ROW_* for the whole run rather
+// than sampling them once. parameters.md documents exactly this parent-drives-
+// child shape. The `#( ... )` overrides are kept as well so the core elaborates
+// with the selected row already in place and its `from` ranges are checked
+// against real values at t=0, before any force takes effect.
+//
+// An earlier revision of this file got that backwards -- it declared the range
+// static and told the caller to reach into `u_core.*` by hand. If the caller has
+// to force the child's internals, the wrapper is encapsulating nothing; the
+// wrapper is the thing that should be doing the forcing. Corrected 2026-08-05.
+//
+// A real range change is relay-timed (us-ms), not the core's 1 ns default, so
+// raise `tsmooth` before forcing `range_idx` if the transient matters.
 //
 // LRM/Symphony features used (clauses verified against docs/lrm/, see
 // scripts/lrm_cite_check.py):
@@ -110,9 +128,15 @@
 // composition. All physics lives in the core.
 //
 // Limitations:
-//   - The ladder is a `localparam` table. Changing it means editing this file or
-//     writing another wrapper -- which is the honest Factory semantics, since a
-//     ladder is the instrument's definition, not a per-instance knob.
+//   - The ladder itself is a `localparam` table: which ROW you are on is
+//     forceable mid-run, but the rows' VALUES are fixed at elaboration. Changing
+//     them means editing this file or writing another wrapper -- honest Factory
+//     semantics, since a ladder is the instrument's definition rather than a
+//     per-instance knob.
+//   - Range selection here is bare: forcing `range_idx` swaps the row on the
+//     spot. A real instrument opens relays, so it takes milliseconds and may go
+//     momentarily open-circuit. Raise `tsmooth` first if that matters; nothing
+//     models the open-circuit interval.
 //   - No single real SMU output stage spans 1 nA to 10 A. A Keysight B1500A
 //     covers it by swapping plug-in modules (HRSMU vs HPSMU) with physically
 //     incompatible connectors -- triax with a driven guard at the bottom,
@@ -194,54 +218,142 @@ localparam real RANGE_COUT = 200e-12;               // [F]
 // relative tolerance.
 localparam real ISET_MIN = 1e-12 / 1e-3;            // 1 nA
 
-parameter integer param_range_idx = 6 from [0:10];       // selected row; 6 = the 1 mA range
+// ---------------------------------------------------------------------------
+// Elaboration-time defaults. Each is copied into a same-named live variable
+// below, which is what a caller forces to change the setting mid-run.
+// ---------------------------------------------------------------------------
+parameter integer param_range_idx = 6 from [0:10];        // selected row; 6 = the 1 mA range
 parameter real    param_iset      = 1e-3 from [-inf:inf]; // programmed output current [A], out of p; negative sinks. unbounded: any real is valid
-parameter real    param_trise     = 1e-9 from (0:inf);   // enable turn-on edge [s]
-parameter real    param_tfall     = 1e-9 from (0:inf);   // enable turn-off edge [s]
-parameter real    param_tsmooth   = 1e-9 from (0:inf);   // edge applied to a FORCED value change [s]
+parameter real    param_trise     = 1e-9 from (0:inf);    // enable turn-on edge [s]
+parameter real    param_tfall     = 1e-9 from (0:inf);    // enable turn-off edge [s]
+parameter real    param_tsmooth   = 1e-9 from (0:inf);    // edge applied to a FORCED value change [s]
 
-// Row values, named for readability at the instantiation below.
-localparam real ROW_FS      = RANGE_FS[param_range_idx];
-localparam real ROW_RCOMP   = RANGE_RCOMP[param_range_idx];
-localparam real ROW_ROUT    = RANGE_ROUT[param_range_idx];
-localparam real ROW_IMAX    = RANGE_IMAX[param_range_idx];
-localparam real ROW_ISMOOTH = RANGE_ISMOOTH[param_range_idx];
+// Live values -- forceable mid-run. `range_idx` is an integer because it indexes
+// the table; everything else follows the core's `real` convention.
+integer range_idx;
+real    iset;      // programmed output current [A]
+real    trise;     // enable turn-on edge [s]
+real    tfall;     // enable turn-off edge [s]
+real    tsmooth;   // forced-change edge [s]
 
-// Range-consistency checks. These are relations between a parameter and a table
-// row, which no `from` clause can express, so they are runtime. All three are
-// policy about how the ladder is meant to be used -- the physics is in the core.
+// The selected row, recomputed whenever `range_idx` moves. `real`, not
+// `localparam`: a localparam is fixed at elaboration and could not follow a
+// forced range change.
+real ROW_FS;       // full-scale current of the selected range [A]
+real ROW_RCOMP;    // compliance-regulator output resistance [Ohm]
+real ROW_ROUT;     // Norton output resistance [Ohm]
+real ROW_IMAX;     // magnitude ceiling [A]
+real ROW_ISMOOTH;  // absolute corner-smoothing current [A]
+
+// Bound the index at the POINT OF USE, not only where it is seeded -- the same
+// rule the core applies to its divisors, and for the same reason: a `force` at
+// t=5us never passes through the t=0 guard, and an out-of-bounds array read is
+// undefined rather than merely wrong.
+function integer bound_idx(input integer idx);
+    bound_idx = (idx < 0) ? 0 : ((idx > NRANGE - 1) ? NRANGE - 1 : idx);
+endfunction
+
+// Read the table into the ROW_* variables.
+task select_row(input integer idx);
+    begin
+        ROW_FS      = RANGE_FS[bound_idx(idx)];
+        ROW_RCOMP   = RANGE_RCOMP[bound_idx(idx)];
+        ROW_ROUT    = RANGE_ROUT[bound_idx(idx)];
+        ROW_IMAX    = RANGE_IMAX[bound_idx(idx)];
+        ROW_ISMOOTH = RANGE_ISMOOTH[bound_idx(idx)];
+    end
+endtask
+
+// Range-consistency checks: relations between a setpoint and a table row, which
+// no `from` clause can express. Called from the seeding block and again from
+// `always @(*)`, so a forced `range_idx` or `iset` is re-checked when it moves.
+//
+// $abs, not abs: this is a digital task, and LRM-2023 4.4 lists `abs(x)` as the
+// analog spelling while $abs is supported in both contexts.
+// Takes only the two live values it validates, and looks the row up itself. It
+// must NOT take ROW_* as arguments: `always @(*)` infers its sensitivity from
+// the reads at the call site, so passing variables this same block writes would
+// put them in their own sensitivity list and retrigger the block.
+task check_range(input integer idx, input real t_iset);
+    real t_fs;
+    real t_imax;
+    begin
+        t_fs   = RANGE_FS[bound_idx(idx)];
+        t_imax = RANGE_IMAX[bound_idx(idx)];
+        if (idx < 0 || idx > NRANGE - 1)
+            $error("generic_vlim_isource_wrapper %m: range_idx=%0d outside [0:%0d]",
+                   idx, NRANGE - 1);
+        // Overrange exists precisely so a setpoint MAY exceed nominal full
+        // scale, so the bound is imax, not FS.
+        if ($abs(t_iset) > t_imax)
+            $error("generic_vlim_isource_wrapper %m: |iset|=%g exceeds range %0d imax=%g (full scale %g) - select a higher range",
+                   $abs(t_iset), idx, t_imax, t_fs);
+        // Below a decade of full scale a real instrument would downrange. Here
+        // the corner error reaches 0.10% at FS/10 and 1.0% at FS/100, because
+        // ismooth is pinned to the RANGE. iset = 0 is a legitimate "output off".
+        if (t_iset != 0.0 && $abs(t_iset) < t_fs / 10.0)
+            $warning("generic_vlim_isource_wrapper %m: |iset|=%g is more than a decade below range %0d full scale %g - corner error scales as FS/|iset|, downrange",
+                     $abs(t_iset), idx, t_fs);
+        // The solver floor. Not a modelling choice: see the Limitations note.
+        if (t_iset != 0.0 && $abs(t_iset) < ISET_MIN)
+            $error("generic_vlim_isource_wrapper %m: |iset|=%g is below the solver floor `CURRENT_ABSTOL/reltol=%g - no range can represent it",
+                   $abs(t_iset), ISET_MIN);
+    end
+endtask
+
+// Seed, select the row, then validate -- in that order, inside one block, which
+// is what orders them rather than racing (Verilog does not order two `initial`
+// blocks, LRM-2023 8.5).
 initial begin
-    // Overrange exists precisely so a setpoint MAY exceed nominal full scale, so
-    // the bound is imax, not FS.
-    if (abs(param_iset) > ROW_IMAX)
-        $error("generic_vlim_isource_wrapper %m: |iset|=%g exceeds range %0d imax=%g (full scale %g) — select a higher range",
-               abs(param_iset), param_range_idx, ROW_IMAX, ROW_FS);
-    // Below a decade of full scale a real instrument would downrange. Here the
-    // corner error reaches 0.10% at FS/10 and 1.0% at FS/100, because ismooth is
-    // pinned to the RANGE. iset = 0 is a legitimate "output off", not a missed
-    // downrange.
-    if (param_iset != 0.0 && abs(param_iset) < ROW_FS / 10.0)
-        $warning("generic_vlim_isource_wrapper %m: |iset|=%g is more than a decade below range %0d full scale %g — corner error scales as FS/|iset|, downrange",
-                 abs(param_iset), param_range_idx, ROW_FS);
-    // The solver floor. Not a modelling choice: see the Limitations note.
-    if (param_iset != 0.0 && abs(param_iset) < ISET_MIN)
-        $error("generic_vlim_isource_wrapper %m: |iset|=%g is below the solver floor `CURRENT_ABSTOL/reltol=%g — no range can represent it",
-               abs(param_iset), ISET_MIN);
+    range_idx = param_range_idx;
+    iset      = param_iset;
+    trise     = param_trise;
+    tfall     = param_tfall;
+    tsmooth   = param_tsmooth;
+    select_row(range_idx);
+    check_range(range_idx, iset);
 end
 
-// The whole model. `ismooth_rel` is 0 so smoothing is a pure range property;
-// `rout_off` is left at the core's default (1 TOhm), which is what makes a
-// disabled instance stop shunting its row's `rout` across the terminals.
+// Track a forced `range_idx` or `iset`. @(*) takes its sensitivity from the
+// reads at these call sites, which is why the values are passed as arguments.
+// ROW_* are written here and never read, so this cannot retrigger itself.
+always @(*) begin
+    select_row(range_idx);
+    check_range(range_idx, iset);
+end
+
+// Drive the core. Two mechanisms, deliberately:
+//
+//   `#( ... )` overrides resolve at elaboration (LRM-2023 6.3), so the core
+//   starts life already on the selected row and its `from` ranges are checked
+//   against real values rather than placeholders. They use `param_range_idx`,
+//   the parameter, because an override needs a constant expression.
+//
+//   `force` is a procedural continuous assignment (LRM-2023 8.5), so the core's
+//   live values TRACK the wrapper's for the whole run -- which is what makes a
+//   forced `range_idx` actually reach the physics. Without this the range would
+//   be frozen at elaboration and the ROW_* variables above would be decoration.
 generic_vlim_isource #(.param_iset(param_iset),
-                       .param_rout(ROW_ROUT),
-                       .param_rcomp(ROW_RCOMP),
+                       .param_rout(RANGE_ROUT[param_range_idx]),
+                       .param_rcomp(RANGE_RCOMP[param_range_idx]),
                        .param_cout(RANGE_COUT),
-                       .param_imax(ROW_IMAX),
-                       .param_ismooth_abs(ROW_ISMOOTH),
+                       .param_imax(RANGE_IMAX[param_range_idx]),
+                       .param_ismooth_abs(RANGE_ISMOOTH[param_range_idx]),
                        .param_ismooth_rel(0.0),
                        .param_trise(param_trise),
                        .param_tfall(param_tfall),
                        .param_tsmooth(param_tsmooth))
     u_core (.p(p), .n(n), .vlim_hi(vlim_hi), .vlim_lo(vlim_lo), .en(en));
+
+initial begin
+    force u_core.iset        = iset;
+    force u_core.rout        = ROW_ROUT;
+    force u_core.rcomp       = ROW_RCOMP;
+    force u_core.imax        = ROW_IMAX;
+    force u_core.ismooth_abs = ROW_ISMOOTH;
+    force u_core.trise       = trise;
+    force u_core.tfall       = tfall;
+    force u_core.tsmooth     = tsmooth;
+end
 
 endmodule

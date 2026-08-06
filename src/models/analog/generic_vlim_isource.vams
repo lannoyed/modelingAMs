@@ -402,8 +402,12 @@ task check_params(input real t_iset,        input real t_rout,
             $error("generic_vlim_isource %m: tsmooth=%g out of range (0:inf)", t_tsmooth);
         // A ceiling below the setpoint means the source cannot deliver what it
         // was programmed to deliver -- silently, since the clamp is smooth.
-        if (t_imax <= abs(t_iset))
-            $error("generic_vlim_isource %m: imax=%g must exceed |iset|=%g", t_imax, abs(t_iset));
+        // $abs, not abs: this is a digital task. LRM-2023 4.4 lists `abs(x)` as
+        // the ANALOG spelling and `$abs(x)` as the system-task one, and 9.15
+        // Table marks $abs supported in both contexts. Bare abs() here would be
+        // the analog form in a digital body.
+        if (t_imax <= $abs(t_iset))
+            $error("generic_vlim_isource %m: imax=%g must exceed |iset|=%g", t_imax, $abs(t_iset));
         if (t_iset != t_iset)
             $error("generic_vlim_isource %m: iset is NaN");
     end
