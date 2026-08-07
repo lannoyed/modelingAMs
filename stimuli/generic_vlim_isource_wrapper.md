@@ -91,10 +91,10 @@ usable, and that the row boundaries behave.
    setpoint, not only an elaboration-time one.
 
    Finally, force `iwrap.range_idx` **out of bounds** (−1, 11). Expected: the
-   `$error` from `check_range`, *and* the `bound_idx` clamp keeping the array read
-   in range so the run continues on the nearest valid row rather than reading
-   undefined memory. This is the point-of-use guard, and it is the one an
-   elaboration-time `from [0:10]` cannot provide.
+   `$error` from `check_range`, *and* `select_row()`'s clamp putting the run on
+   the nearest valid row so it continues rather than leaving `ROW_*` stale. This
+   is the point-of-use guard, and it is the one an elaboration-time `from [0:10]`
+   cannot provide.
 
 9. **Every row elaborates.** Sweep `range_idx` 0…10 with `iset` = 0 and no load.
    A cheap smoke test that every literal in the table is well-formed and that no
@@ -109,11 +109,19 @@ usable, and that the row boundaries behave.
    large (1e-6 A instead of 2e-7 A). Re-run this probe whenever a parameter is
    added to the core.
 
-9c. **The ladder assertion.** Edit one `RANGE_FS` literal to a non-decade value
-   (say row 6 → 2e-3) and confirm the `@(initial_step)` assertion errors. The
-   digital checks derive full scale as `10^(idx−9)` because they cannot read the
-   table; this assertion is the only thing tying the two statements of the ladder
-   together.
+9c. **Row-invariant spot check.** For each row, read `u_core.rcomp` and
+   `u_core.ismooth_abs` and confirm their product is **1e-5 V** — the knee width
+   the solver needs, and the one relation that must survive any future edit to a
+   `case` arm. Confirm `u_core.imax / ROW_FS` = 1.05 on every row too. These
+   replace the `@(initial_step)` ladder assertion the array-based version needed;
+   with one statement of the ladder there is nothing left to cross-check, so the
+   invariant is checked directly instead.
+
+9d. **AC analysis on every row.** Run a small-signal AC sweep at each
+   `range_idx`. The array-based version of this module passed compilation and
+   then died at `(vasim-4224) Internal Error ... (analog AC computation in
+   progress)`; nothing in a DC or transient sequence would have caught it. Any
+   structural change to this file should re-run this.
 
 10. **Out-of-range index at elaboration.** `param_range_idx` = 11 or −1.
     Expected: rejected at **elaboration** by `from [0:10]`, before any simulation

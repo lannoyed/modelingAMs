@@ -42,64 +42,76 @@ nothing.
 | `en` | `input` | `wire` | enable is a logic decision |
 
 ## Analog/digital split
-**No contributions and no node access** — the module is pure composition, all
-physics in the core. It does have an `analog` block, but only because three
-Symphony restrictions force the work to be split across the domain boundary.
-All three were reproduced as compile errors on 2026-08-05; none is an LRM rule.
+**No `analog` block, no contributions, no node access.** Pure composition plus
+digital bookkeeping; all physics is in the core.
 
-| Restriction | Consequence here |
-|---|---|
-| *"Parameter arrays are not supported in digital block"* | the table can be indexed **only** from `analog`, so the row lookup lives there rather than in a task |
-| a function may be called only from the digital domain | the index clamp cannot be a function called from `analog`; it is inlined |
-| `#(.param_x(ARRAY[idx]))` is rejected | **no parameter overrides at all** — every value the core needs arrives by `force` |
+That is the *second* structure this file had. The first put the range table in
+`parameter real` arrays, which forced the row lookup into an `analog` block —
+because Symphony rejects array indexing in a digital block — and split the
+checks across the domain boundary as a result. The table is now a `case`, and
+the whole module collapses back into one domain.
 
-**Digital:** an `initial` block seeds the live values and then calls
-`check_range()` — in that order, inside one block, which is what orders them
-rather than racing (Verilog does not order two `initial` blocks, LRM-2023 §8.5)
-— and an `always @(*)` repeats the call so a forced `range_idx` or `iset` is
-re-checked when it moves.
+**Digital only:**
+- `initial` seeds the live values, calls `select_row()`, then `check_range()` —
+  in that order, inside one block, which is what orders them rather than racing
+  (Verilog does not order two `initial` blocks, LRM-2023 §8.5).
+- `always @(range_idx)` repeats both, so `ROW_*` follow a forced index.
+- `always @(iset)` repeats the check alone — a forced setpoint needs
+  re-validating but does not change the row.
 
-**Analog:** clamps the index, reads the row into `ROW_*`, and asserts at
-`@(initial_step)` that the table still matches the arithmetic ladder the digital
-checks assume. Reading `range_idx` here makes the analog block implicitly
-sensitive to it (§8.5), which is what makes a forced range change propagate.
+Explicit sensitivity lists rather than `@(*)`: the first block writes `ROW_*`
+and then reads them at the `check_range` call site, which under `@(*)` would put
+them in their own inferred sensitivity list and retrigger the block.
 
 **The core is driven entirely by `force`**, a procedural continuous assignment
 (§8.5), so its live values *track* `ROW_*` for the whole run rather than sampling
-once.
+once. That is what makes a forced `range_idx` reach the physics.
 
-### The two consequences worth knowing before editing this file
+### Why the table is a `case` and not a parameter array
+Parameter arrays are legal Verilog-AMS (§3.4.4) and were tried first. Symphony
+does not support them well enough to build on — three escalating failures, all
+reproduced 2026-08-05:
 
-**Anything not forced silently keeps the core's default.** With no overrides
-available, that is not a stylistic point — it already bit this file once.
-`ismooth_rel` stayed at the core's `1e-3` instead of `0`, making smoothing 5×
-too large at row 6 (1e-6 A instead of 2e-7 A) and reintroducing exactly the
-setpoint dependence the table exists to remove; `cout` stayed at 1 pF instead of
-200 pF. Both are now forced, along with every other live value. **Add a
-parameter to the core and it must be added to the force block too.**
+1. *"Parameter arrays are not supported in digital block"* — indexable only from
+   an `analog` block, forcing the lookup and the checks into different domains.
+2. `#(.param_x(ARRAY[idx]))` rejected — an array element is not accepted in an
+   instantiation parameter override.
+3. With the lookup in `analog begin`, an AC analysis died with
+   `(vasim-4224) Internal Error ... (analog AC computation in progress)`.
 
-**The checks cannot read the table**, so they derive full scale as
-`FS = 10^(idx−9)` — bit-exact against the literals (verified: max relative
-deviation 0.000e+00) because the ladder is decades by construction. That is a
-second statement of the ladder's structure, so the analog block asserts the two
-forms still agree. Make the rows non-decade and the assertion fires, rather than
-the checks drifting in silence.
+A `case` is verbose and entirely unclever, which is the point: plain IEEE 1364
+with nothing for a tool to interpret. It also deleted machinery that existed only
+to work around the arrays — the analog block, and the arithmetic ladder
+`FS = 10^(idx−9)` the checks needed when they could not read the table, along
+with the `@(initial_step)` assertion that policed the two against each other.
+One statement of the ladder, no domain crossing.
+
+### The consequence to remember before editing
+**Anything not forced silently keeps the core's default.** With no parameter
+overrides available (failure 2 above), that is not stylistic — it already bit
+this file once. `ismooth_rel` stayed at the core's `1e-3` instead of `0`, making
+smoothing 5× too large at row 6 (1e-6 A instead of 2e-7 A) and reintroducing
+exactly the setpoint dependence the table exists to remove; `cout` stayed at 1 pF
+instead of 200 pF. Every core live value is now forced, including the constants.
+**Add a parameter to the core and it must be added to the force block too.** The
+one deliberate omission is `rout_off`, whose 1 TΩ default is already far above
+every row's `rout` — which is the condition the core's own guard wants.
 
 ### What each check catches
 
-| Check | Domain | Fires when |
+| Check | When | Fires on |
 |---|---|---|
-| `range_idx` in `[0:10]` | digital, runtime | a **forced** index goes out of bounds; the analog clamp keeps the run alive on the nearest row |
 | `from [0:10]` on `param_range_idx` | elaboration | a bad index at build time — the stronger guard, but blind to a force |
-| `\|iset\| ≤ 1.05·FS` | digital, runtime | setpoint above the row's overrange ceiling |
-| `\|iset\| ≥ FS/10` (warning) | digital, runtime | more than a decade below full scale — a real instrument would downrange |
-| `\|iset\| ≥ CURRENT_ABSTOL/reltol` | digital, runtime | below 1 nA, which no row can represent |
-| ladder is decades, `imax = 1.05·FS`, row values positive | analog, `initial_step` | the table and the checks' arithmetic have diverged |
+| `range_idx` in `[0:10]` | runtime | a **forced** index out of bounds; `select_row()` has already clamped to the nearest row, so the run continues on a range the caller did not ask for |
+| `\|iset\| ≤ imax` | runtime | setpoint above the row's overrange ceiling |
+| `\|iset\| ≥ FS/10` (warning) | runtime | more than a decade below full scale — a real instrument would downrange |
+| `\|iset\| ≥ CURRENT_ABSTOL/reltol` | runtime | below 1 nA, which no row can represent |
+| `default:` arm of the `case` | runtime | unreachable after the clamp; present so that widening `IDX_MAX` without adding a row fails loudly instead of leaving `ROW_*` stale |
 
 ## Composition
 One `generic_vlim_isource`, unmodified, instantiated **bare** — no parameter
-overrides, because an array element is rejected in an override expression. The
-core's live values are driven by `force` from the wrapper instead.
+overrides at all. The core's live values are driven by `force` from the wrapper
+instead.
 
 ## Pattern
 **Factory** — an index selects a coherent parameter set. Placing it here rather
@@ -208,8 +220,15 @@ None of its own: `en` is forwarded as a `wire` and the core does the
   100 fA on 2 nA, 5 µA on 100 mA, both 5e-5 of FS). It would force `vreg > 1 V`.
   `ismooth` is a *numerical* knob, not the instrument's resolution; the core
   header already says so, and conflating them is an error.
-- **Instantiation parameter overrides for the row values.** Not a choice —
-  Symphony rejects an array element in an override expression. Worth recording
+- **`parameter real` arrays for the table** (LRM-2023 §3.4.4). Legal, tried
+  first, abandoned after three Symphony failures — see the Analog/digital split
+  section. The lesson worth carrying: array parameters are a well-supported
+  SystemVerilog idiom and a thinly-supported Verilog-AMS one, and the failures
+  escalate rather than announcing themselves at compile time. The third only
+  appeared during an AC run.
+- **Instantiation parameter overrides for the row values.** Not available —
+  Symphony rejects an array element in an override expression, and once the
+  table became a `case` the values were runtime variables anyway. Worth recording
   because the workaround (force everything) has a failure mode overrides do not:
   a value you forget to force keeps the core's default silently.
 - **A *static* `range_idx`, with the caller forcing `u_core.*` by hand.** What
