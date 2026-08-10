@@ -83,9 +83,19 @@ at all.
 **Hysteresis falls out of the event pair rather than being bolted on.** `above()`
 triggers only on a rising crossing, so `above(dV - vhys)` and `above(-dV - vhys)`
 are both inert inside a ±`vhys` band and the last decision holds. No
-state-dependent threshold, no latch, and the two blocks are provably
-non-racing: both firing would require `dV` to exceed `+vhys` and `−vhys`
-simultaneously.
+state-dependent threshold, no latch.
+
+**The events are triggers, not decisions.** They wake a *single* writer, which
+samples both inputs, takes the arg-max, and accepts it only if it beats the
+incumbent by `vhys`. At N = 2 a pair of one-line writer blocks is equally safe —
+their guards are mutually exclusive, since both firing would require `dV` to
+exceed `+vhys` and `−vhys` at once — and that is what this model did first. It
+was rewritten to the single-writer form when `VMAX3` arrived, because the
+exclusivity identity is an accident of N = 2: at three inputs two events fire
+together the moment one input passes both others, and pairwise hysteretic
+preference stops being transitive. The single writer is **idempotent** instead —
+several triggers at one instant produce several identical evaluations — and that
+property does not care how many inputs there are. See `docs/models/VMAX3.md`.
 
 ## Composition
 - `generic_switch` ×2 — the conducting paths. No conductance equation is
@@ -176,9 +186,10 @@ again is how a commutation edge stops meaning anything.
   disagree.
 - **Hysteresis as a state-dependent threshold in a single event**
   (`above(dV − (sel ? −vhys : +vhys))`). Works, but reads the digital state back
-  into a continuous event argument and makes the mutual-exclusion argument a
-  case analysis instead of an identity. Two fixed-threshold events are strictly
-  simpler.
+  into a continuous event argument, so the threshold itself jumps at every
+  changeover and one then has to reason about what `above()` does when its own
+  zero moves under it. Fixed-threshold triggers plus a decision block have no
+  such question, and they are what `VMAX3` needs anyway.
 
 ## Known gaps (deliberate, not oversights)
 - **No UVLO.** `VINT` draws `iq` and provides the reference; the block keeps

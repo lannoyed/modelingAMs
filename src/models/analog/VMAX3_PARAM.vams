@@ -1,0 +1,41 @@
+// VMAX3_PARAM.vams — default parameter values for VMAX3.
+//
+// `` `include``d in VMAX3's module **body**, after its port and discipline
+// declarations. Each line is a complete, `;`-terminated `parameter_declaration`,
+// which is what a module body accepts — LRM-2023 §A.1.4,
+// `non_port_module_item ::= ... | { attribute_instance } parameter_declaration ;`.
+// Do not splice this shape into a `#( ... )` parameter port list: that context
+// chains whole declarations with commas and no terminator (§A.1.3).
+//
+// Same set as VMAX2_PARAM.vams, one input wider. Deliberately NOT shared
+// between the two models: a `_PARAM.vams` file is the self-sufficient parameter
+// set of one SPICE-facing module (pitfalls/parameters.md), and sharing one
+// would silently couple two blocks that a netlist can substitute independently.
+// `from (...)` stays on every line; relations `from` cannot express (vtol vs.
+// vhys, ron vs. roff) are checked at runtime in VMAX3's `initial` guard.
+
+// --- conducting path (passed straight through to the three generic_switch instances) ---
+parameter real ron      = 56m   from (0:inf);   // selected-path resistance [Ohm] -- sets the dropout Iload*ron
+parameter real roff     = 100M  from (0:inf);   // deselected-path leakage resistance [Ohm]; finite ON PURPOSE, it is what keeps VMAX from floating during the dead time
+parameter real trise    = 1n    from (0:inf);   // analog commutation edge, turn-on [s] -- Newton's finite edge, not a circuit delay
+parameter real tfall    = 1n    from (0:inf);   // analog commutation edge, turn-off [s]
+
+// --- auctioneering comparator ---
+// vhys is the margin a challenger must beat the INCUMBENT by, not a pairwise
+// margin between challengers -- see the decision rule in VMAX3.vams, which is
+// where three inputs stop behaving like two.
+parameter real vhys     = 300m  from (0:inf);   // hysteresis [V]
+parameter real ttol     = 1n    from [0:inf);   // above() time tolerance [s]; 0 = let the simulator choose (LRM-2023 §5.10)
+parameter real vtol     = 1m    from [0:inf);   // above() expression tolerance [V]; 0 = let the simulator choose
+parameter integer prio  = 1     from [1:3];     // which input wins at power-up and while no challenger clears vhys
+
+// --- break-before-make ---
+// In `timescale units (ns), fed straight to `#` -- the unit lives on the
+// `timescale line, not in the code (CLAUDE.md ground rules). 0 is legal and
+// deliberately reachable: it collapses the dead time into the make-before-break
+// corner, where two inputs are briefly shorted through 2*ron. A stimulus
+// corner, not a default (see stimuli/VMAX3.md).
+parameter real tdead_ns = 5000  from [0:inf);   // break-before-make dead time [ns]
+
+// --- supply ---
+parameter real iq       = 300u  from [0:inf);   // quiescent current drawn from VINT [A]

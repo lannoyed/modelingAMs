@@ -59,9 +59,20 @@
 //
 // are inert inside a +/-vhys dead band: neither expression is rising through
 // zero there, so the last decision simply holds. No state-dependent threshold,
-// no second comparator, no latch. The two blocks can never race, because their
-// guard conditions are mutually exclusive for any vhys > 0 (both would require
-// V(INPUT1,GND) - V(INPUT2,GND) to exceed +vhys and -vhys at once).
+// no second comparator, no latch.
+//
+// THE EVENTS ARE TRIGGERS, NOT DECISIONS. They say "the ordering may have
+// changed by more than vhys"; a single writer then samples both inputs and
+// takes the arg-max, accepting it only if it beats the incumbent by vhys. At
+// two inputs a pair of one-line writer blocks would also work -- their guards
+// are mutually exclusive for any vhys > 0, since both would require
+// V(INPUT1,GND) - V(INPUT2,GND) to exceed +vhys and -vhys at once -- and that
+// is what this model did first. It was rewritten to the single-writer form
+// because the exclusivity identity is an accident of N=2: with three inputs two
+// events fire together the moment one input passes both others, and pairwise
+// hysteretic preference stops being transitive. The single writer is idempotent
+// instead, which is a property that does not care how many inputs there are.
+// VMAX3 needs it; VMAX2 reads identically for free.
 //
 // The 300 mV default is not arbitrary: a 2:1 power mux with less separation
 // than that between its inputs is the documented oscillation case for real
@@ -176,7 +187,10 @@ module VMAX2 (
   electrical VINT, GND, INPUT1, INPUT2, VMAX;
 
   output reg [1:0] VMAXSEL_INT;   // 01 = INPUT1, 10 = INPUT2, 00 = dead time
-  reg              sel_req;       // comparator state: 0 = INPUT1 wins, 1 = INPUT2 wins
+  integer          sel_req;       // comparator state: index 1..2 of the requested input
+  integer          best;          // arg-max working variable (digital domain only)
+  real             v1, v2;        // samples taken at the trigger instant
+  real             vbest, vinc;
 
 `include "VMAX2_PARAM.vams"
 
@@ -186,7 +200,7 @@ module VMAX2 (
   // The seed is what gives VMAXSEL_INT a defined value at t=0 without waiting
   // for a delay, so the first analog evaluation never sees an x.
   initial begin
-    sel_req     = (prio == 2);
+    sel_req     = prio;
     VMAXSEL_INT = (prio == 2) ? 2'b10 : 2'b01;
 
     // Only the relations `from (...)` cannot carry. Every single-parameter
@@ -205,12 +219,26 @@ module VMAX2 (
   generic_switch #(.ron(ron), .roff(roff), .trise(trise), .tfall(tfall))
       u_sw2 (.p(INPUT2), .n(VMAX), .ctrl(VMAXSEL_INT[1]));
 
-  // --- Auctioneering comparator (hysteretic) ----------------------------
-  // Mutually exclusive by construction for vhys > 0; inert inside the band.
-  always @(above(V(INPUT1, GND) - V(INPUT2, GND) - vhys, ttol, vtol))
-    sel_req = 1'b0;
-  always @(above(V(INPUT2, GND) - V(INPUT1, GND) - vhys, ttol, vtol))
-    sel_req = 1'b1;
+  // --- Auctioneering comparator: two triggers, ONE writer ----------------
+  // Same shape as VMAX3, which needs it; see the header. The events only wake
+  // the block, the block decides.
+  always @( above(V(INPUT1, GND) - V(INPUT2, GND) - vhys, ttol, vtol)
+         or above(V(INPUT2, GND) - V(INPUT1, GND) - vhys, ttol, vtol) ) begin
+    v1 = V(INPUT1, GND);
+    v2 = V(INPUT2, GND);
+
+    // Stage 1: arg-max, strict `>` so an exact tie keeps the lowest index.
+    best  = 1;
+    vbest = v1;
+    if (v2 > vbest) begin best = 2; vbest = v2; end
+
+    // Stage 2: hysteresis, applied once, against the incumbent -- which is the
+    // current REQUEST, not the conducting switch, so a challenger arriving
+    // mid-dead-window is measured against where the block is heading.
+    vinc = (sel_req == 2) ? v2 : v1;
+    if (best != sel_req && vbest > vinc + vhys)
+      sel_req = best;
+  end
 
   // --- Break-before-make sequencer --------------------------------------
   // Triggers on a CHANGE of sel_req only, so it never runs at t=0 and never
@@ -218,7 +246,7 @@ module VMAX2 (
   always @(sel_req) begin
     VMAXSEL_INT = 2'b00;                        // break
     #tdead_ns;                                  // dead time, in `timescale units (ns)
-    VMAXSEL_INT = sel_req ? 2'b10 : 2'b01;      // make
+    VMAXSEL_INT = (sel_req == 2) ? 2'b10 : 2'b01;   // make
   end
 
   // --- Supply -----------------------------------------------------------
