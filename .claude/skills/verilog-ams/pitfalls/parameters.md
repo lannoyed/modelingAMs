@@ -65,8 +65,11 @@ endmodule
 - **Keep `from (...)` here.** Range-bounding at elaboration is the stronger
   guard, and the Symphony failure that forced bare headers elsewhere
   (`../symphony_deviations.md` row 1) is specific to a `value_range` inside a
-  `#( ... )` list. A body declaration is not that construct, so this side of
-  the split never had the problem.
+  `#( ... )` list. A body declaration is not that construct — **including a
+  body-declared `generic_*` `param_<x>`**, which is why the forceable form above
+  carries `from` too. For an open end, LRM-2023 §3.4.2: "The keyword inf can be
+  used to indicate infinity." So an unbounded real is `from [-inf:inf]`, which
+  states the intent and satisfies `param-guard` without a comment opt-out.
 - **Reversal of the previous convention, on purpose.** This file used to say
   "`` `include`` a `_PARAM.vams` file *only* inside `#( ... )`, never the
   body". That was correct **for the file shape it described** — a comma-chained
@@ -159,6 +162,30 @@ Three things this costs, all of them real:
   zero — so a `force` lands on the analog side as an instantaneous jump. Feed
   it through `transition()` (or announce it with `$discontinuity`) before it
   reaches a contribution, exactly as a digital control signal would be.
+
+Four more rules the form carries (evidence for each: history, 2026-08-05):
+
+- **Seed and validate in ONE `initial` block, validate last.** Two `initial`
+  blocks have no defined order — LRM-2023 §8.5 lists time-zero events as ones that
+  "can be processed in any order" — so a separate guard block is a race that fails
+  both ways: spurious errors on valid values, or values loading unvalidated.
+- **Re-validate from `always @(*)`, values passed as arguments.** `@(*)` infers
+  sensitivity from *call-site* reads; a task's internal reads do not count. Never
+  pass a variable the same block writes — it self-triggers. Use an explicit
+  sensitivity list where a block both writes and reads.
+- **A digital task uses the `$`-spellings.** `abs`/`min`/`max`/`pow`/`hypot` are
+  the *analog* names; the `$`-forms work in both contexts. Bare `abs()` in an
+  `initial` block compiles and is still wrong (`symphony_deviations.md`).
+- **A `from` range cannot express a relation** (`imax > |iset|`) or bound an array
+  element. Those are runtime checks by necessity.
+
+**Parent drives child.** `force child.x = expr;` is a procedural continuous
+assignment, so `child.x` *tracks* `expr` all run — the only way to move a value an
+override would freeze at elaboration (§6.3). With no overrides available, force
+*everything*: anything unforced silently keeps the child's default, so adding a
+parameter to the child obliges adding it here. And the wrapper does the forcing —
+a header telling the caller to `force u_core.<x> = ...` means it encapsulates
+nothing (`patterns/range_table.md`).
 
 Use the plain form unless the value genuinely has to move mid-run: a parameter
 is bounded at elaboration, costs nothing per timestep, and cannot be changed

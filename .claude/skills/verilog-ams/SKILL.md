@@ -97,14 +97,27 @@ can't provide. See `pitfalls/connect_rules.md`.
 - `opamp.md`     — op-amps, LDOs, filters (conservative electrical)
 - `converter.md` — ADC/DAC, PLL (mixed-signal, sampling, quantization)
 - `sensor.md`    — sensors/transducers (physical-domain -> electrical)
+- `range_table.md` — one leaf, many decades: an SMU-style range ladder as a
+  `case` in a `<leaf>_wrapper` (Factory), driving the leaf by `force`. Read it
+  before *reparameterising* a leaf to widen its range — it carries the bijection
+  argument for why that cannot work.
 Each = strategy notes + vetted module skeleton + stimulus-plan notes.
 
 ## Tool nonconformance (`symphony_deviations.md`)
-Where Symphony disagrees with the LRM: two confirmed rows today (`from` in an
-ANSI header; one `analog` block per module). Every row carries the reproduced
-error text and the module that produced it — **a row without evidence is a
-hypothesis and does not justify a code change.** Read it before working around
-anything that "should" be legal.
+Where Symphony disagrees with the LRM: four confirmed rows today (`from` in an
+ANSI header; one `analog` block per module; parameter arrays; calling a plain
+`function` from `analog`). Every row carries the reproduced error text and the
+module that produced it — **a row without evidence is a hypothesis and does not
+justify a code change.** Read it before working around anything that "should" be
+legal.
+
+The file also carries a **reverse** table: constructs Symphony accepts that the
+LRM does not (`$error` in a digital block; bare `abs`/`min`/`max` outside
+`analog`). Those are not workarounds — they are things not to *rely* on.
+
+And one rule that generalises past any row: **elaborating is not evidence a
+construct is usable.** Row 3's third failure survived compilation, DC and
+transient, then died in AC. A construct with no precedent here needs an AC run.
 
 ## Known pitfalls (`pitfalls/`)
 Each file states **the current rule only**. Its dated entries — corrections,
@@ -112,12 +125,19 @@ reversals, reproduced Symphony errors — live beside it in `<topic>.history.md`
 Read a rule file to follow a rule; read its history only when *reconsidering*
 one, which is when that cost is worth paying.
 
-- `convergence.md`  — discontinuity smoothing, abstol, timestep control
+- `convergence.md`  — discontinuity smoothing, abstol, timestep control, gating a
+  branch completely, and why elaboration proves nothing
+- `smoothing.md`    — smooth min/max: the knee must be resolvable in the
+  **solver's** domain (volts), not the one you specified it in; the min-anchored
+  form that avoids cancellation; and why composed smooth min/max is
+  order-dependent. Read this before writing any limiter or envelope.
 - `connect_rules.md`— Symphony CM insertion, discipline resolution, interop
 - `units.md`        — dimensional balance in `<+` contributions
 - `parameters.md`   — the `generic_*`-vs-not axis that picks a parameter
   strategy, ANSI parameter headers vs. `<BLOCK>_PARAM.vams`, declaration order,
-  `localparam` for derived constants, the forceable-parameter form, and why
+  `localparam` for derived constants, the forceable-parameter form and the four
+  rules it carries (seed-and-validate ordering, `always @(*)` sensitivity, the
+  `$`-spelled math functions, parent-drives-child by `force`), and why
   `from`/`exclude` belongs in a runtime guard rather than a `#( ... )` list
 
 Rule files carry a soft 250-line cap (`vams_lint.py --docs`, `rule-file-length`).

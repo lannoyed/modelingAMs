@@ -43,9 +43,17 @@ docs/
 - Strategy note: `docs/models/<block>.md`. Stimulus plan: `stimuli/<block>.md`.
   Both are required for every model — `scripts/check_artifacts.py` fails without them.
 - **Ports:** name them in the module's port list; declare direction and discipline
-  in the **body**, so each port is declared exactly once (LRM-2023 §6.2). Parameters
-  stay in an ANSI `#( ... )` header — the two styles are independent, and this repo
-  uses non-ANSI ports with ANSI parameters. Enforced by `vams_lint.py` (`ports`).
+  in the **body**, so each port is declared exactly once (LRM-2023 §6.2). Enforced
+  by `vams_lint.py` (`ports`).
+- **Parameters:** port style and parameter style are independent, and the
+  parameter half is **not specified here**. Read
+  `.claude/skills/verilog-ams/pitfalls/parameters.md` — it is the single source of
+  truth for which of the three forms (`_PARAM.vams`, plain ANSI, forceable) a
+  given model takes, and for the bound each one carries. This file used to
+  restate the rule as "non-ANSI ports with ANSI parameters"; that copy went stale
+  when `parameters.md` gained the forceable form, and the divergence was found
+  only after a model had shipped against it (2026-08-05). A rule stated twice is
+  a rule that will disagree with itself — so state it once, there, and link.
 - Never declare a discipline or nature that LRM-2023 Annex D §D.1 already
   defines (`electrical`, `voltage`, `current`, `logic`, `thermal`, ...) — they
   come from the standard `` `include "disciplines.vams"`` header. A genuinely
@@ -62,9 +70,11 @@ docs/
 - **Design patterns, proactively.** Reach for Strategy (swappable quantizer/rounding),
   Factory (corner/config selection) where they make a model easier to extend. Name the
   pattern in the STRATEGY section.
-- **Defensive modeling.** Every parameter range-guarded: `parameter real X = d from
-  [lo:hi];`. Reachable divide-by-zero, `sqrt`/`log` of negative, and unbounded
-  derivatives are clamped. Silent failures are unacceptable.
+- **Defensive modeling.** Every parameter bounded, and every reachable
+  divide-by-zero, `sqrt`/`log` of negative, and unbounded derivative clamped.
+  Silent failures are unacceptable. *What* counts as a bound depends on the
+  parameter form — `pitfalls/parameters.md` owns that, including the rule that a
+  value bounded only at t=0 is not bounded at the point of use.
 - **Maintainability.** Write as if a different engineer extends this in six months.
   Comment the physics and the intent (the "why"), never the syntax.
 - **Translation layer.** For each nontrivial metric (gm, poles, ENOB, slew rate,

@@ -32,6 +32,30 @@ PARAM_RE = re.compile(
     r"^\s*parameter\s+(?:real|integer)\s+(?P<name>[A-Za-z_]\w*)\s*=\s*(?P<default>[^,;/]+)")
 INCLUDE_RE = re.compile(r'`include\s+"(?P<file>[^"]+_PARAM\.vams)"')
 PURPOSE_RE = re.compile(r"^//\s*\S+\.vams\s*[-—]+\s*(?P<text>.+)")
+SUBPROGRAM_START_RE = re.compile(r"^\s*(?:analog\s+)?(?:function|task)\b")
+SUBPROGRAM_END_RE = re.compile(r"^\s*end(?:function|task)\b")
+
+
+def module_scope_lines(body):
+    """Body lines belonging to the module itself, not to a function or task.
+
+    LRM-2023 §4.7 requires a direction on every formal argument of an analog
+    function, so `input a, b, eps;` inside a helper is spelled exactly like a
+    port declaration. A scanner that does not skip subprogram bodies reports
+    those arguments as module ports — which is precisely what happened when
+    `generic_vlim_isource` grew `smoothmin`/`smoothmax` helpers and this index
+    sprouted three phantom ports named `a`, `b`, and `eps`.
+    """
+    depth = 0
+    for line in body:
+        if SUBPROGRAM_START_RE.match(line):
+            depth += 1
+            continue
+        if SUBPROGRAM_END_RE.match(line):
+            depth = max(0, depth - 1)
+            continue
+        if depth == 0:
+            yield line
 
 
 def split_range(match):
@@ -73,7 +97,7 @@ def parse(path: Path):
 
     body = lines[text[:mod.start()].count("\n"):]
     directions, types, params = {}, {}, []
-    for line in body:
+    for line in module_scope_lines(body):
         d = DIRECTION_DECL_RE.match(line)
         if d:
             for n in names_of(d.group("names")):

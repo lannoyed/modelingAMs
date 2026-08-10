@@ -1,0 +1,377 @@
+// generic_vlim_isource_wrapper.vams -- SMU-style range ladder over
+// generic_vlim_isource. One decade range per row, selected by index.
+//
+// Purpose: make a compliance-limited current source usable across ~10 decades of
+// programmed current (1 nA to 9 A) by supplying, per range, the parameter set
+// that range actually needs. The core model is instantiated unmodified.
+//
+// Why this exists -- the failure it fixes:
+//   The knee between the constant-current line and the rail-regulator line has a
+//   width in VOLTS of ismooth*rcomp. Newton's iterates stop moving at roughly
+//   `VOLTAGE_ABSTOL, so a narrower knee is one the solver steps clean over,
+//   seeing an abrupt 0 -> gcomp conductance jump. The core therefore floors
+//   ismooth >= VKNEE_MIN*gcomp. With a single fixed rcomp that floor destroys
+//   low-current operation:
+//
+//     iset    rcomp   ismooth   binds              ismooth/iset  knee usable?
+//     9 A     1 Ohm   9e-3      ismooth_rel        0.001         yes
+//     1 mA    1 Ohm   1e-5      VKNEE_MIN*gcomp    0.01          yes
+//     1 uA    1 Ohm   1e-5      VKNEE_MIN*gcomp    10            NO
+//     1 nA    1 Ohm   1e-5      VKNEE_MIN*gcomp    1e4           NO
+//     1 nA    5e7     2e-13     ismooth_abs        0.01          yes
+//
+//   At 1 nA with a 1 Ohm rcomp the corner smoothing is 10,000x the setpoint. The
+//   FLAT region still delivers correctly (-5.5e-12 relative), which is precisely
+//   why this was invisible -- only the knee, the entire point of the block, is
+//   destroyed. `rcomp` must rise as the range falls. That is the whole case for a
+//   range abstraction, and it is a NUMERICAL case, not a physical one.
+//
+// Why a TABLE and not derivation laws:
+//   An earlier design replaced rout/rcomp/imax with irange/vreg/vdroop and
+//   derived them by formula. It was rejected -- see
+//   ../../../docs/superpowers/specs/2026-08-05-smu-isource-range-table-design.md
+//   for the full argument, but the short version is that the reparametrisation
+//   was a BIJECTION (irange = imax/1.05, vreg = rcomp*irange, ...), so its
+//   central claim -- that it made every reachable combination physical -- was
+//   structurally unavailable. `irange=1e-3, vreg=1e3, vdroop=1e-6` gives
+//   rcomp = 1 MOhm against rout = 1 mOhm, a compliance regulator 1e9x softer
+//   than the Norton shunt, and it passed every proposed check.
+//
+//   A table has no formula to defend. Each row is a set of numbers justifiable
+//   individually against a datasheet or a measurement, and rout is stored
+//   directly -- a quantity you can extract from a DC sweep, unlike the
+//   100%-droop extrapolation the formula version needed.
+//
+// Why the table is a `case` and not a parameter array:
+//   Parameter arrays are legal Verilog-AMS (LRM-2023 3.4.4) and were tried
+//   first. Symphony does not support them well enough to build on, in three
+//   escalating steps, all reproduced on 2026-08-05:
+//     1. "Parameter arrays are not supported in digital block" -- the array
+//        could be indexed only from an analog block, so the row lookup and the
+//        checks had to be split across the domain boundary.
+//     2. `#(.param_x(ARRAY[idx]))` is rejected -- an array element is not
+//        accepted in an instantiation parameter override.
+//     3. With the lookup moved into `analog begin`, an AC analysis died with
+//        `(vasim-4224) Internal Error ... (analog AC computation in progress)`.
+//   A `case` on the index is verbose and entirely unclever, which is the point:
+//   it is plain IEEE 1364 with nothing for a tool to interpret. It also collapses
+//   the design back to ONE domain -- this module now has no analog block at all,
+//   the row lookup and the checks are both ordinary digital tasks, and the
+//   arithmetic ladder the checks previously needed (FS = 10^(idx-9), because
+//   they could not read the array) is gone along with the assertion that policed
+//   it. Less machinery, one statement of the ladder, no domain crossing.
+//
+// Honesty about rcomp: coupling rcomp to the current range is NOT physics.
+// rcomp is a closed-loop output impedance, ~r_o/(1+T) with T~1e5, so 0.1-1 mOhm
+// and range-INDEPENDENT: the sense resistor sits inside the voltage loop, so
+// range switching divides out. A real SMU on its 1 nA range still holds 20 V
+// into a dead short. The rcomp column here is a MODELLING DEVICE the solver
+// requires, and nothing more.
+//
+// How each column was generated (one constant each, applied to every row):
+//   rcomp       = vreg / FS,        vreg   = 50 mV
+//   rout        = min(vdroop/FS, rout_max), vdroop = 1e5 V, rout_max = 1e11 Ohm
+//   imax        = 1.05 * FS         (the literal Keithley/Keysight overrange)
+//   ismooth_abs = 2e-4 * FS
+//   cout        = 200 pF            (~100 pF/m of triax; range-independent)
+//
+//   Every row therefore lands at rcomp*ismooth = 1e-5 V = 10x `VOLTAGE_ABSTOL,
+//   and 0.010% corner error at full scale, across all eleven decades.
+//
+//   vreg = 50 mV is ~9x what datasheets imply (Keysight B2902B
+//   +/-(0.015%+2.4 mV) on 20 V -> 5.4 mV; Keithley 2400 -> 9.0 mV). Deliberate:
+//   knee_V = (ismooth/FS)*vreg, so 6 mV would put the corner artifact at 0.083%
+//   -- larger than the 0.02-0.05%-of-setting source accuracy of the instrument
+//   being modelled. 50 mV puts it at 0.010%, an order of magnitude under. Since
+//   rcomp is a modelling device anyway, inflating it to protect the PRIMARY spec
+//   (delivered current near the knee) at the cost of a SECONDARY one (compliance
+//   regulation, visible only once the block has given up on current regulation)
+//   is the right way round. rout_max = 1e11 is where FR4 surface resistance caps
+//   an unguarded build; reaching 1e14 needs triax with a driven guard.
+//
+//   ismooth_rel is forced to 0 on purpose: smoothing becomes a pure RANGE
+//   property with no setpoint dependence, which is the one idea from the whole
+//   range discussion that is straightforwardly correct. A range-switched DAC's
+//   LSB is a fixed fraction of full scale by construction.
+//
+// Why 1:10 between ranges: the fractional corner error at the bottom of a range
+// is (ismooth/FS)*R/2, i.e. LINEAR in the range ratio -- 0.10% at R=10, 1.0% at
+// R=100, 10% at R=1000. Independently, holding relative resolution under 0.1% at
+// the bottom of a range needs R <= 1e-3*2^N: 14 bit for 1:10, 17 for 1:100, 20
+// for 1:1000. And Keithley 2400/2600 and Keysight B2900 are all decade ladders.
+//
+// Pattern: FACTORY (CLAUDE.md's design-patterns bullet) -- an index selects a
+// coherent parameter set. The wrapper is where an instrument-level concept
+// belongs: docs/models/generic_switch.md already rejected a `tier` parameter
+// because it "never fed an equation" and belongs in the caller's naming.
+// A range index is `tier` with arithmetic attached, so it lives here, not in the
+// leaf.
+//
+// Parameter shape: the full forceable form of pitfalls/parameters.md. Every
+// caller-facing knob -- `range_idx`, `iset`, `trise`, `tfall`, `tsmooth` -- is a
+// `param_<x>` elaboration default copied into a same-named live variable that
+// can be forced mid-run, exactly as in the core.
+//
+//   `force iwrap.range_idx = 9;`   switches to the 1 A range DURING a run.
+//
+// `select_row()` runs from the seeding `initial` block and again from
+// `always @(range_idx)`, so ROW_* follow a forced index. The core is then driven
+// by `force`, which is a procedural continuous assignment (LRM-2023 8.5) -- so
+// its live values TRACK ROW_* for the whole run rather than sampling them once.
+// parameters.md documents exactly this parent-drives-child shape.
+//
+// An earlier revision got that backwards -- it declared the range static and
+// told the caller to reach into `u_core.*` by hand. If the caller has to force
+// the child's internals, the wrapper is encapsulating nothing; the wrapper is
+// the thing that should be doing the forcing. Corrected 2026-08-05.
+//
+// BECAUSE THERE ARE NO PARAMETER OVERRIDES (restriction 2 above), anything not
+// forced silently keeps the CORE's default rather than this table's intent. That
+// bit this file once already: `ismooth_rel` stayed at the core's 1e-3 instead of
+// 0, making smoothing 5x too large at row 6 (1e-6 A instead of 2e-7 A) and
+// reintroducing exactly the setpoint dependence the table exists to remove, and
+// `cout` stayed at 1 pF instead of 200 pF. Every one of the core's live values is
+// therefore forced below, including the ones that are plain constants. ADD A
+// PARAMETER TO THE CORE AND IT MUST BE ADDED TO THE FORCE BLOCK TOO.
+//
+// A real range change is relay-timed (us-ms), not the core's 1 ns default, so
+// raise `tsmooth` before forcing `range_idx` if the transient matters.
+//
+// LRM/Symphony features used (clauses verified against docs/lrm/, see
+// scripts/lrm_cite_check.py):
+//   value ranges   LRM-2023 3.4.2: "Brackets, [ and ], indicate inclusion of
+//                  the end points in the value range." The bound on every
+//                  `param_<x>` default.
+//   force          LRM-2023 8.5 -- a procedural continuous assignment, which is
+//                  what makes the core track ROW_* rather than sample them.
+//   electrical     LRM-2023 Annex D D.1 -- standard discipline, from the
+//                  Accellera header; this repo declares none of its own.
+//
+// This module has NO analog block, NO contributions and NO node access: it is
+// pure composition plus digital bookkeeping. All physics lives in the core.
+//
+// Limitations:
+//   - The ladder is written into `select_row()`: which ROW you are on is
+//     forceable mid-run, but the rows' VALUES are fixed in the source. Changing
+//     them means editing this file or writing another wrapper -- honest Factory
+//     semantics, since a ladder is the instrument's definition rather than a
+//     per-instance knob.
+//   - Range selection is bare: forcing `range_idx` swaps the row on the spot. A
+//     real instrument opens relays, so it takes milliseconds and may go
+//     momentarily open-circuit. Raise `tsmooth` first if that matters; nothing
+//     models the open-circuit interval.
+//   - No single real SMU output stage spans 1 nA to 10 A. A Keysight B1500A
+//     covers it by swapping plug-in modules (HRSMU vs HPSMU) with physically
+//     incompatible connectors -- triax with a driven guard at the bottom,
+//     binding posts at the top; feedback transimpedance vs a mOhm shunt;
+//     small-signal vs heatsinked power devices. This table interpolates across
+//     that boundary silently. A `front_end` class selector carrying its own
+//     rout_max, ismooth floor and cout would be honest about it.
+//   - `imax` is a constant magnitude ceiling, not a power envelope. Real stages
+//     limit on P: a Keithley 2450 is a ~21 W hyperbola (1 A to 21 V, 105 mA at
+//     200 V). A pmax/|V| form would be faithful but makes the clamp
+//     V-dependent, so its effect on monotonicity needs re-deriving first.
+//   - 1 nA is a hard floor, not a soft one: `CURRENT_ABSTOL/reltol = 1e-9 A
+//     exactly, so at 1 nA the solver's own tolerance equals its relative one.
+//     It cannot be relaxed by tightening abstol -- abstol is a NATURE attribute
+//     (LRM-2023 3.6) and a node takes the smallest abstol of every nature it is
+//     associated with, so a tight low-range port propagates to every node it
+//     touches, including one shared with a 10 A instance.
+//   - Inherits every limitation of generic_vlim_isource: no compliance-loop
+//     dynamics, no noise, no temperature coefficient, no mismatch, and the rail
+//     nets must be driven.
+
+//
+// Symphony: not yet elaborated. No simulator has run this file — the repo
+// has no compile step, so "passes every check" means it satisfies the
+// structural and citation rules, NOT that Symphony accepts it. Update this
+// line to `// Symphony: elaborated <YYYY-MM-DD>, <version>` once it has.
+
+`timescale 1ns / 1ps
+
+`include "disciplines.vams"
+`include "constants.vams"
+
+module generic_vlim_isource_wrapper (
+    p, n, vlim_hi, vlim_lo, en
+);
+
+inout p, n;
+electrical p, n;
+
+// Compliance rails, passed straight through to the core: read as potentials and
+// never loaded, so they must be DRIVEN by the enclosing circuit.
+input vlim_hi, vlim_lo;
+electrical vlim_hi, vlim_lo;
+
+input wire en;
+
+localparam integer IDX_MIN = 0;
+localparam integer IDX_MAX = 10;
+
+// Cable and connector capacitance -- range-independent by construction, which is
+// also a numerical requirement: a range-dependent cout would step the charge
+// inside ddt() on a range change, and ddt differentiates a step into an impulse.
+localparam real RANGE_COUT = 200e-12;               // [F]
+
+// The solver floor that makes 1 nA the bottom of the ladder rather than a soft
+// limit. Mirrors `CURRENT_ABSTOL (LRM-2023 Annex D D.1) over the usual 1e-3
+// relative tolerance.
+localparam real ISET_MIN = 1e-12 / 1e-3;            // 1 nA
+
+// ---------------------------------------------------------------------------
+// Elaboration-time defaults. Each is copied into a same-named live variable
+// below, which is what a caller forces to change the setting mid-run.
+// ---------------------------------------------------------------------------
+parameter integer param_range_idx = 6 from [0:10];        // selected row; 6 = the 1 mA range
+parameter real    param_iset      = 1e-3 from [-inf:inf]; // programmed output current [A], out of p; negative sinks. unbounded: any real is valid
+parameter real    param_trise     = 1e-9 from (0:inf);    // enable turn-on edge [s]
+parameter real    param_tfall     = 1e-9 from (0:inf);    // enable turn-off edge [s]
+parameter real    param_tsmooth   = 1e-9 from (0:inf);    // edge applied to a FORCED value change [s]
+
+// Live values -- forceable mid-run. `range_idx` is an integer because it selects
+// a row; everything else follows the core's `real` convention.
+integer range_idx;
+real    iset;      // programmed output current [A]
+real    trise;     // enable turn-on edge [s]
+real    tfall;     // enable turn-off edge [s]
+real    tsmooth;   // forced-change edge [s]
+
+// The selected row. `real` variables, not constants: they must be able to follow
+// a forced range change.
+real ROW_FS;       // full-scale current of the selected range [A]
+real ROW_RCOMP;    // compliance-regulator output resistance [Ohm]
+real ROW_ROUT;     // Norton output resistance [Ohm]
+real ROW_IMAX;     // magnitude ceiling [A]
+real ROW_ISMOOTH;  // absolute corner-smoothing current [A]
+
+// ---------------------------------------------------------------------------
+// The range ladder. A `case`, deliberately -- see the header on why a parameter
+// array was tried and abandoned. Long and unclever on purpose.
+//
+// The index is clamped BEFORE the case, so an out-of-range value lands on the
+// nearest valid row and the run continues; `check_range()` is what reports it.
+// That is the same division of labour the core uses for its divisors: bound at
+// the point of use so the maths stays defined, and report separately.
+//
+// Rows are generated from the rules in the header. Invariant worth preserving if
+// a row is ever edited: ROW_RCOMP * ROW_ISMOOTH = 1e-5 V on every row, which is
+// the knee width the solver needs, and ROW_IMAX = 1.05 * ROW_FS.
+// ---------------------------------------------------------------------------
+task select_row(input integer idx);
+    integer i;
+    begin
+        i = (idx < IDX_MIN) ? IDX_MIN : ((idx > IDX_MAX) ? IDX_MAX : idx);
+        case (i)
+             0: begin ROW_FS = 1e-9;  ROW_RCOMP = 5e7;   ROW_ROUT = 1e11; ROW_IMAX = 1.05e-9;  ROW_ISMOOTH = 2e-13; end
+             1: begin ROW_FS = 1e-8;  ROW_RCOMP = 5e6;   ROW_ROUT = 1e11; ROW_IMAX = 1.05e-8;  ROW_ISMOOTH = 2e-12; end
+             2: begin ROW_FS = 1e-7;  ROW_RCOMP = 5e5;   ROW_ROUT = 1e11; ROW_IMAX = 1.05e-7;  ROW_ISMOOTH = 2e-11; end
+             3: begin ROW_FS = 1e-6;  ROW_RCOMP = 5e4;   ROW_ROUT = 1e11; ROW_IMAX = 1.05e-6;  ROW_ISMOOTH = 2e-10; end
+             4: begin ROW_FS = 1e-5;  ROW_RCOMP = 5e3;   ROW_ROUT = 1e10; ROW_IMAX = 1.05e-5;  ROW_ISMOOTH = 2e-9;  end
+             5: begin ROW_FS = 1e-4;  ROW_RCOMP = 5e2;   ROW_ROUT = 1e9;  ROW_IMAX = 1.05e-4;  ROW_ISMOOTH = 2e-8;  end
+             6: begin ROW_FS = 1e-3;  ROW_RCOMP = 5e1;   ROW_ROUT = 1e8;  ROW_IMAX = 1.05e-3;  ROW_ISMOOTH = 2e-7;  end
+             7: begin ROW_FS = 1e-2;  ROW_RCOMP = 5e0;   ROW_ROUT = 1e7;  ROW_IMAX = 1.05e-2;  ROW_ISMOOTH = 2e-6;  end
+             8: begin ROW_FS = 1e-1;  ROW_RCOMP = 5e-1;  ROW_ROUT = 1e6;  ROW_IMAX = 1.05e-1;  ROW_ISMOOTH = 2e-5;  end
+             9: begin ROW_FS = 1e0;   ROW_RCOMP = 5e-2;  ROW_ROUT = 1e5;  ROW_IMAX = 1.05e0;   ROW_ISMOOTH = 2e-4;  end
+            10: begin ROW_FS = 1e1;   ROW_RCOMP = 5e-3;  ROW_ROUT = 1e4;  ROW_IMAX = 1.05e1;   ROW_ISMOOTH = 2e-3;  end
+            // Unreachable after the clamp above. Present so that a future edit
+            // widening IDX_MAX without adding a row fails loudly instead of
+            // leaving ROW_* at whatever they last held.
+            default: begin
+                ROW_FS = 1e-3; ROW_RCOMP = 5e1; ROW_ROUT = 1e8; ROW_IMAX = 1.05e-3; ROW_ISMOOTH = 2e-7;
+                $error("generic_vlim_isource_wrapper %m: no ladder row for index %0d - falling back on the 1 mA row", i);
+            end
+        endcase
+    end
+endtask
+
+// ---------------------------------------------------------------------------
+// Range-consistency checks: relations between a setpoint and its range, which no
+// `from` clause can express. Reads the ROW_* variables `select_row()` just set,
+// so it must be called after it.
+//
+// $abs, not abs: LRM-2023 4.4 lists the bare name as the ANALOG spelling, and
+// the 9.15 table marks $abs supported in both contexts. A bare abs() in a
+// digital task body is the analog form in the wrong place.
+// ---------------------------------------------------------------------------
+task check_range(input integer idx, input real t_iset, input real t_fs, input real t_imax);
+    begin
+        // Reported, not fatal: select_row() has already clamped to the nearest
+        // valid row, so the run continues -- on a range the caller did not ask
+        // for, which is exactly what needs saying.
+        if (idx < IDX_MIN || idx > IDX_MAX)
+            $error("generic_vlim_isource_wrapper %m: range_idx=%0d outside [%0d:%0d] - clamped to the nearest row, so the active range is not the one requested",
+                   idx, IDX_MIN, IDX_MAX);
+        // Overrange exists precisely so a setpoint MAY exceed nominal full
+        // scale, so the bound is imax, not FS.
+        if ($abs(t_iset) > t_imax)
+            $error("generic_vlim_isource_wrapper %m: |iset|=%g exceeds range %0d imax=%g (full scale %g) - select a higher range",
+                   $abs(t_iset), idx, t_imax, t_fs);
+        // Below a decade of full scale a real instrument would downrange. Here
+        // the corner error reaches 0.10% at FS/10 and 1.0% at FS/100, because
+        // ismooth is pinned to the RANGE. iset = 0 is a legitimate "output off",
+        // not a missed downrange.
+        if (t_iset != 0.0 && $abs(t_iset) < t_fs / 10.0)
+            $warning("generic_vlim_isource_wrapper %m: |iset|=%g is more than a decade below range %0d full scale %g - corner error scales as FS/|iset|, downrange",
+                     $abs(t_iset), idx, t_fs);
+        // Independent of any range: no row can represent a setpoint below the
+        // solver's own floor. Not a modelling choice -- see the Limitations note.
+        if (t_iset != 0.0 && $abs(t_iset) < ISET_MIN)
+            $error("generic_vlim_isource_wrapper %m: |iset|=%g is below the solver floor `CURRENT_ABSTOL/reltol=%g - no range can represent it",
+                   $abs(t_iset), ISET_MIN);
+    end
+endtask
+
+// Seed, select the row, then validate -- in that order, inside one block, which
+// is what orders them rather than racing (Verilog does not order two `initial`
+// blocks, LRM-2023 8.5).
+initial begin
+    range_idx = param_range_idx;
+    iset      = param_iset;
+    trise     = param_trise;
+    tfall     = param_tfall;
+    tsmooth   = param_tsmooth;
+    select_row(range_idx);
+    check_range(range_idx, iset, ROW_FS, ROW_IMAX);
+end
+
+// Follow a forced range change. Explicit sensitivity rather than @(*): this
+// block writes ROW_* and then reads them at the check_range call site, which
+// under @(*) would put them in their own inferred sensitivity list and retrigger
+// the block.
+always @(range_idx) begin
+    select_row(range_idx);
+    check_range(range_idx, iset, ROW_FS, ROW_IMAX);
+end
+
+// A forced setpoint has to be re-checked too, and it does not change the row.
+always @(iset)
+    check_range(range_idx, iset, ROW_FS, ROW_IMAX);
+
+// ---------------------------------------------------------------------------
+// The core, instantiated bare -- no parameter overrides, so EVERY value it needs
+// arrives by `force` below. See the header: anything omitted here silently keeps
+// the core's own default.
+// ---------------------------------------------------------------------------
+generic_vlim_isource u_core (.p(p), .n(n), .vlim_hi(vlim_hi), .vlim_lo(vlim_lo), .en(en));
+
+// `force` is a procedural continuous assignment (LRM-2023 8.5), so each of these
+// TRACKS its right-hand side for the whole run. That is what makes a forced
+// `range_idx` reach the physics instead of stopping at ROW_*.
+//
+// `rout_off` is deliberately not forced: the core's 1 TOhm default is already
+// far above every row's `rout`, which is the condition its own guard wants.
+initial begin
+    force u_core.iset        = iset;
+    force u_core.rout        = ROW_ROUT;
+    force u_core.rcomp       = ROW_RCOMP;
+    force u_core.imax        = ROW_IMAX;
+    force u_core.ismooth_abs = ROW_ISMOOTH;
+    force u_core.ismooth_rel = 0.0;
+    force u_core.cout        = RANGE_COUT;
+    force u_core.trise       = trise;
+    force u_core.tfall       = tfall;
+    force u_core.tsmooth     = tsmooth;
+end
+
+endmodule
