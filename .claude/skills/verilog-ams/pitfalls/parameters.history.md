@@ -7,6 +7,66 @@ wrong. Nothing is ever deleted from this file (a superseded pitfall is marked,
 not removed), which is exactly why it does not belong in the agent's hot path:
 read it when you are *reconsidering* a rule, not when you are following one.
 
+## 2026-08-05 — the forceable form's three unpaid costs, and parent-drives-child
+
+`generic_vlim_isource` adopted the forceable form and skipped every mitigation the
+form comes with. All three were found by a five-reviewer audit.
+
+**The two-`initial`-block race.** The model seeded ten `real` mirrors in one
+`initial` block and validated them in another. Verilog orders neither. Reals
+initialise to 0.0, so if the guard block won the coin flip it emitted spurious
+`$error`s on **six of eight guards** for a perfectly valid instance — and then the
+real parameters loaded and were never validated, so `rout = -5` would have passed
+silently. Both failure directions in one bug, and simulator-dependent, which is
+why it ran fine for the author. Fixed by putting the validate call at the end of
+the seeding block and repeating it from `always @(*)`.
+
+**Unbounded divisors at the point of use.** `1.0/rout` and `1.0/rcomp` were bare.
+The t=0 guard cannot see a value forced at t=5us, and `always @(*)` reports such a
+value but cannot un-schedule an analog evaluation already in flight. Measured with
+no guard: `vreg = 0` gave NaN in the residual; `vreg < 0` gave a swept slope of
+**−9.999e-3 S**, i.e. negative incremental conductance and multiple DC solutions.
+Fixed by bounding at the point of use with a fallback to the elaboration default.
+
+**Forced steps reaching contributions.** `iset` multiplied the enable's
+`transition()` output rather than passing through one, so a forced setpoint change
+was a bare step in the residual. Worst case was `cout` inside `ddt()`'s charge
+argument, where a step differentiates into an impulse — 1 pF → 2 pF at 1 V is
+~1 A at a 1 ps step. Fixed by routing every forceable value through
+`transition()`, with a dedicated `tsmooth` for the edge.
+
+**`always @(*)` self-triggering.** The first fix passed `ROW_*` variables as
+arguments to a check task called from a block that also *wrote* them. `@(*)`
+infers sensitivity from call-site reads, so the block retriggered itself. Fixed by
+having the task look the values up itself, then — after a later restructure — by
+using explicit sensitivity lists.
+
+**`$abs` vs `abs`.** The validate task used bare `abs()`, which LRM-2023 §4.4
+lists as the *analog* spelling. Compiles, wrong context. Same class as the
+`$error`-in-digital habit already noted in `symphony_deviations.md`.
+
+**Parent-drives-child, added.** A wrapper (`generic_vlim_isource_wrapper`) needed
+to own a range index and push a whole row of values into the leaf. The first
+attempt declared the index static, reasoning correctly that an instantiation
+override resolves at elaboration and cannot change later — and then wrongly
+concluding the range must therefore be frozen. The forceable form's whole point is
+that `force` from the parent moves values at runtime; `parameters.md` had shown a
+parent doing exactly that since the form was documented. The tell was in the
+wrapper's own header: a comment instructing the caller to
+`force u_core.rcomp = ...` by hand. If the caller must reach into the child, the
+wrapper encapsulates nothing.
+
+The related trap, found immediately after: with array elements rejected in
+override expressions, the wrapper had **no** overrides, so the two values it
+forgot to force silently kept the leaf's defaults — `ismooth_rel` at `1e-3`
+instead of `0` (5x too much smoothing, and it reintroduced the setpoint dependence
+the range table existed to remove) and `cout` at 1 pF instead of 200 pF.
+
+**Also settled here:** a body-declared `generic_*` `param_<x>` *can* carry
+`from`, because row 1 of `symphony_deviations.md` is specific to a `value_range`
+inside `#( ... )`. `from [-inf:inf]` is the idiomatic way to say "any real" and it
+satisfies `param-guard` without the `unbounded` comment opt-out.
+
 ## 2026-07-01 — ADD — first stated from `sc_tripler`/`sc_switch` review
 Prior pattern skeletons in this skill (`opamp.md`, `converter.md`, `sensor.md`)
 still use body-declared `parameter` statements. That's not wrong Verilog-AMS,

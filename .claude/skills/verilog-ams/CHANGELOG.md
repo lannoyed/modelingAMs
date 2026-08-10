@@ -3,7 +3,79 @@
 Each accepted SKILL-UPDATE lands here, newest first.
 Format: `## YYYY-MM-DD — [ADD/REVISE] target — summary`
 
-## 2026-07-28 (last) — REVISE SKILL.md, pitfalls/, patterns/, CLAUDE.md, scripts/ — workflow hardening (plan: `docs/skill_workflow_upgrade_plan.md`)
+## 2026-08-05 — ADD pitfalls/smoothing.md, patterns/range_table.md; REVISE symphony_deviations.md, pitfalls/{convergence,parameters}.md, SKILL.md — a compliance-limited source across ten decades
+
+One model (`generic_vlim_isource`) reviewed by five agents, then extended with a
+range wrapper. The model was written specifically to avoid a hard `min()`,
+documented that intent at length, and **was behaving as a hard `min()` at its own
+default parameters.** Most of this round is that discovery and its consequences.
+
+SUPERSEDES: `CLAUDE.md` (parameter-style rule replaced by a pointer to
+`pitfalls/parameters.md`; range-guard line likewise), `src/models/analog/
+generic_vlim_isource.vams` header (two physically wrong claims about `rcomp`),
+`docs/models/generic_vlim_isource.md`, `stimuli/generic_vlim_isource.md`,
+`scripts/vams_lint.py` (`param-guard`), `scripts/models_index.py`.
+
+- **NEW `pitfalls/smoothing.md`.** The deepest finding: *you specify the
+  smoothing width in your domain and Newton resolves it in volts.* The knee's
+  width is `eps * dV/dI`; below `` `VOLTAGE_ABSTOL`` no accepted iterate can land
+  inside it, so the solver sees a conductance step. Measured 10 nV against a 1 uV
+  abstol on the shipped defaults. Also: the **min-anchored** `smoothmin` form
+  (`min(a,b) - 0.5*eps^2/(|d| + hypot(d,eps))`), because the textbook form
+  extracts a milliamp answer by subtracting two ~300 A quantities — a 1 pA
+  setpoint came out 2.3 % high, and *exactly zero* at ±300 V rails. And the
+  composition order of smoothed min/max **is** significant: at default smoothing
+  the lower clamp lifted the result 1.37 % above the upper clamp line, and further
+  out the delivered current changed sign. The model's comment asserting this
+  "can never" happen was false.
+- **NEW `patterns/range_table.md`.** How to span ten decades: a `case` ladder in
+  a `<leaf>_wrapper`, leaf untouched, driven by `force`. Carries two reasoning
+  traps worth more than the pattern. **The bijection fallacy** — a
+  reparameterisation (`{rout,rcomp,imax}` → `{irange,vreg,vdroop}`) is invertible,
+  so it cannot shrink a reachable set; the claim that it made every combination
+  physical was structurally unavailable, and a counterexample passed every check
+  the design defined. Whatever a reparameterisation seems to buy, check whether
+  the benefit is really the validation added alongside it. **The tautological
+  invariant** — write two quantities as `a/x` and `b/x` and their ratio is
+  constant by construction; that was presented as evidence the derivation was
+  right.
+- **`symphony_deviations.md`: rows 3 and 4.** Parameter arrays (legal per §3.4.4)
+  fail three ways in Symphony — rejected in digital blocks, rejected in override
+  expressions, and, once moved to `analog` to satisfy both, an internal error in
+  **AC only** after elaborating cleanly and passing DC and transient. Plain
+  `function`s are callable only from digital. Row 4's error text was not captured
+  and the file says so — the weakest row there.
+- **`symphony_deviations.md`: a reverse table.** Where Symphony is *more*
+  permissive than the LRM, which is a portability trap rather than a workaround:
+  `$error`/`$warning`/`$fatal` are analog-context-only per §9.7 and Table 9-4 yet
+  accepted digitally via IEEE 1800 (this whole repo relies on it), and bare
+  `abs`/`min`/`max`/`pow`/`hypot` are the *analog* spellings — the `$`-forms are
+  the ones valid in both.
+- **`pitfalls/convergence.md`.** Gate the *whole* branch, not just the drive: the
+  model gated its source term while leaving the Norton shunt wired, so a disabled
+  instance still shunted `rout` — harmless at a uniform 1 MOhm, a 3e7x collapse of
+  a live neighbour once instances on different ranges shared a node. Blend a gated
+  shunt to an off-state leakage, not to zero, or the node loses its DC path. Route
+  forceable values through `transition()`. Bound at the point of use.
+- **`pitfalls/parameters.md`.** The forceable form's unpaid costs, now stated as
+  rules: seed and validate in one `initial` block (two are unordered — six of
+  eight guards fired spuriously on a valid instance, *and* the real values then
+  loaded unvalidated); `always @(*)` sensitivity comes from call-site reads, so
+  never pass a variable the block writes; digital tasks use the `$`-spellings; and
+  parent-drives-child by `force`, with the trap that anything unforced silently
+  keeps the child's default.
+- **Tooling.** `vams_lint.py` `param-guard` counted any *mention* of a parameter
+  in an `initial` block as a guard, so a block that merely *copied* parameters
+  into variables marked ten of them guarded while bounding none — `check_all.sh`
+  was green on a file with no bounds at all. A guard is now a comparison, a
+  `from`/`exclude`, or a passthrough; fixture `generic_lint_param_copy.vams` pins
+  it. `models_index.py` reported analog-function formals as module ports, since
+  §4.7 requires a direction on each and they are spelled identically.
+- **`CLAUDE.md` states the parameter rule once, by reference.** It had restated
+  what `parameters.md` owns, and the copy went stale when the forceable form
+  landed — found only after a model shipped against it.
+
+## 2026-07-28 — REVISE SKILL.md, pitfalls/, patterns/, CLAUDE.md, scripts/ — workflow hardening (plan: `docs/skill_workflow_upgrade_plan.md`)
 SKILL.md v2.4. The previous round made LRM *claims* falsifiable; this one targets
 the layer around them — the artifacts the contract promises, the skeletons the
 self-upgrade loop compounds into, and rules that went stale in every file but the

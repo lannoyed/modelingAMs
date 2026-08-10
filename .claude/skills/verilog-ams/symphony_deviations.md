@@ -26,12 +26,55 @@ section at the bottom, where it cannot be mistaken for grounds to act.
 
 ---
 
+## The reverse case: where Symphony is MORE permissive than the LRM
+
+Not deviations to route around — traps to avoid *relying* on. The tool accepts
+these, the standard does not, and a model that leans on them is not portable.
+
+| Construct | LRM says | Why it is accepted anyway | What to do |
+|---|---|---|---|
+| `$error` / `$warning` / `$info` / `$fatal` in a **digital** block | Analog context only. LRM-2023 §9.7: "Verilog AMS HDL also supports three new simulation control tasks in the analog context only" — and Table 9-4 marks all four *not supported* in the digital context | Questa also implements IEEE 1800, which defines them as digital severity tasks | Every `generic_*` model in this repo calls `$error` from a plain `initial` block or task, so this is repo-wide habit, not one file's bug. Prefer `analog initial` where the check does not need digital values: §9.7 gives it defined semantics — "If $error is executed within an analog initial block, then the message is issued and the initialization continues. However, the simulation shall not proceed past initialization." Where a check genuinely must be digital (it reads a forceable variable, or a `case` table), keep `$error` and note the caveat in the header |
+| bare `abs()`, `min()`, `max()`, `pow()`, `hypot()` in a **digital** block | Those are the **analog** spellings. LRM-2023 §9.15: "Verilog-AMS HDL extends the IEEE Std 1364-2005 Verilog HDL math functions so that they can be used from the analog context" — and the math-function table pairs each analog name with a system-task form (`$abs(x)` / `abs(x)`, `$pow(x,y)` / `pow(x,y)`) | The `$`-forms are marked supported in **both** contexts, and tools tend not to police the bare form | In a digital task or `initial` block write `$abs`, `$min`, `$max`, `$pow`, `$hypot`. In an `analog` block write the bare names. Getting this backwards compiles and is still wrong |
+
+---
+
 ## Confirmed deviations
 
 | # | Construct | LRM says | Symphony does | Workaround | Evidence |
 |---|-----------|----------|---------------|------------|----------|
 | 1 | `from`/`exclude` (a `value_range`) inside an ANSI `#( ... )` parameter port list | Legal. LRM-2023 Annex A.2 attaches `value_range` to `param_assignment` itself — `param_assignment ::= parameter_identifier = constant_mintypmax_expression { value_range }` — and that same production is reached from both the ANSI header and a body-level declaration, so the grammar draws no distinction between the two positions | Rejects it at elaboration | `generic_*` modules keep **bare** ANSI headers and range-guard at runtime in a plain `initial` block with `$error`. Non-`generic_*` modules declare parameters in the body from a `_PARAM.vams` file and are unaffected — a body declaration is not this construct (see note below) | `generic_switch` (as `sc_switch`), 2026-07-03: `[Failure] Syntax error : received keyword 'from' while expecting ')'` |
 | 2 | More than one `analog` block per module | Legal. LRM-2023 §6.2: "A module definition may have multiple analog blocks... internally combine into a single analog block in the order that [they] appear" | Accepts exactly one | One `initial` block for parameter guards, one `analog` block for the physics — never merged, and never a second `analog` block to hold more guards | `generic_switch`, 2026-07-03, during the parameter-guard work |
+| 3 | **Parameter arrays** (`parameter real T[0:10] = { ... };`) — declaration, indexing, and use in an override | Legal. LRM-2023 §3.4.4: "Verilog-AMS HDL includes behavioral extensions which utilize arrays." The clause's own example is `parameter real poles[0:3] = '{ 1.0, 3.198, 4.554, 2.00 };` | Three separate failures, escalating. **(a)** indexing from any digital block is rejected. **(b)** an array element is rejected inside an instantiation parameter override. **(c)** with the indexing moved into `analog begin` to satisfy (a) and (b), the module *elaborates* and then dies during AC | Do not use parameter arrays as a lookup table. Write the table as a `case` on the index inside a digital task — plain IEEE 1364, nothing for the tool to interpret. See `patterns/range_table.md` | `generic_vlim_isource_wrapper`, 2026-08-05. (a) `[Error] Parameter arrays are not supported in digital block`; (b) rejected as `module_name #(.param_name(ARRAY_NAME[index])) ucore (...)`, maintainer report; (c) `** Error: (vasim-4224) Internal Error while executing Tcl "run" command (analog AC computation in progress)` |
+| 4 | Calling a user-defined `function` from an `analog` block | Legal for an `analog function` (LRM-2023 §4.7: "An analog user-defined function declaration shall begin with the keywords analog function"), which may be called from the analog context | A plain `function` may be called **only** from the digital domain | Inline the expression in the analog block, or make it an `analog function` if it is pure arithmetic (no access functions, no filters, no contributions). An index clamp used on both sides of the domain boundary has to be written twice — inline in `analog`, and as a function or task in digital | `generic_vlim_isource_wrapper`, 2026-08-05, hit while moving a `bound_idx()` clamp into the analog block to satisfy row 3(a). Maintainer report; **error text not captured** — see the caveat below |
+
+### Row 4: the evidence gap, stated plainly
+
+Row 4 is the one row in this file whose tool error text was **not** captured — it
+was reported by the maintainer while reworking a module, and the rework moved past
+it before the text was saved. It stays in Confirmed rather than Suspected because
+the failure was observed and acted on, not inferred. But treat it as the weakest
+row here: if you have the chance to reproduce it, paste the text in.
+
+### Row 3: why it is three failures and not one
+
+Worth reading as a sequence, because each workaround uncovered the next:
+
+1. The table was `parameter real` arrays indexed in a digital task → **(a)**.
+2. Moving the indexing to `analog begin` fixed (a), so the row lookup and the
+   range checks ended up in different domains — and the checks, unable to read
+   the table, had to restate the ladder arithmetically (`FS = 10^(idx-9)`) with an
+   `@(initial_step)` assertion policing the two statements against each other.
+3. Passing a row into the child by override hit **(b)**, so every value had to
+   arrive by `force` instead.
+4. The result compiled, ran DC and transient, and then died in AC → **(c)**.
+
+The lesson generalises past parameter arrays: **elaborating is not evidence a
+construct is usable.** (c) survived compilation and two analysis types. Any new
+construct with no precedent in this repo needs an AC run before you build on it.
+
+Rewriting the table as a `case` removed all three failures *and* the machinery
+that only existed to work around them — the analog block, the duplicated
+arithmetic ladder, and the assertion tying them together.
 
 ### Row 1: the grammar it contradicts
 
