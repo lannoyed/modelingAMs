@@ -1,0 +1,259 @@
+// VMAX2.vams — 2:1 maximum-voltage selector ("auctioneering" power-path mux).
+// VMAX is fed by whichever of INPUT1/INPUT2 is higher, through a real
+// conducting path, with a hysteretic comparator and break-before-make
+// commutation. VMAXSEL_INT publishes which path is closed.
+//
+// Why: the naive form of this block -- V(VMAX) <+ max-of-two-probes -- is a
+// signal-flow buffer wearing conservative ports. It creates the load current
+// out of nothing (it never leaves the selected input), it has no dropout, and
+// it cannot short its two sources because it has no sources. Every failure
+// this block exists to be studied for (dropout under load, cross-conduction
+// between two supplies during commutation, chatter when the two rails are
+// within a comparator's hysteresis of each other) lives in the switch network,
+// not in an algebraic max(). So the topology is modelled, and the selection is
+// an event-driven decision on top of it.
+//
+// Topology:
+//
+//     INPUT1 --[ generic_switch u_sw1, ctrl = VMAXSEL_INT[0] ]--+
+//                                                               +-- VMAX
+//     INPUT2 --[ generic_switch u_sw2, ctrl = VMAXSEL_INT[1] ]--+
+//
+//     VINT ---[ iq ]--- GND          (bias supply for the comparator)
+//
+// VMAXSEL_INT is a first-class output, not a probe: it IS the pair of switch
+// commands, so the published flag cannot drift from the analog state -- there
+// is no second copy of the decision to disagree with. Its encoding carries the
+// dead state, which is the whole reason two bits earn their place here:
+//
+//     2'b01  INPUT1 conducting        2'b10  INPUT2 conducting
+//     2'b00  break-before-make dead time, or the comparator not yet resolved
+//     2'b11  unreachable by construction (no code path ever writes it)
+//
+// A downstream sequencer can therefore gate a load, hold a state machine, or
+// blank an ADC across the changeover instead of inferring it from a waveform.
+//
+// THE SELECTION, AND WHY IT IS above() AND NOT cross(): the comparator state is
+// updated by two monitored analog events evaluated in the digital context.
+// cross() -- the obvious choice, and the one this model's first draft used --
+// is wrong here, because it never fires before time advances or in a
+// non-transient analysis (LRM-2023 §5.10):
+//
+//   > The cross() function will not generate events for non-transient analyses, such as ac,
+//   > dc, or noise analyses of SPICE (see 4.6.1), but the above() function can.
+//
+// With cross(), the operating point and every dc sweep point come out holding
+// whatever the power-up default was, however wrong -- a max selector that does
+// not select. above() fires during initialization and during a dc sweep, so the
+// operating point lands on the correct input. Detecting these in an always
+// block is the mixed-signal construct of LRM-2023 §7.3:
+//
+//   > In Verilog-AMS HDL, monitored continuous events can be detected in a discrete context. The arguments to
+//   > these events are in the continuous context.
+//
+// HYSTERESIS FALLS OUT OF THE EVENT PAIR. above() triggers only on a rising
+// crossing of zero, so the two events
+//
+//     above( V(INPUT1,GND) - V(INPUT2,GND) - vhys )   -> INPUT1 takes over
+//     above( V(INPUT2,GND) - V(INPUT1,GND) - vhys )   -> INPUT2 takes over
+//
+// are inert inside a +/-vhys dead band: neither expression is rising through
+// zero there, so the last decision simply holds. No state-dependent threshold,
+// no second comparator, no latch.
+//
+// THE EVENTS ARE TRIGGERS, NOT DECISIONS. They say "the ordering may have
+// changed by more than vhys"; a single writer then samples both inputs and
+// takes the arg-max, accepting it only if it beats the incumbent by vhys. At
+// two inputs a pair of one-line writer blocks would also work -- their guards
+// are mutually exclusive for any vhys > 0, since both would require
+// V(INPUT1,GND) - V(INPUT2,GND) to exceed +vhys and -vhys at once -- and that
+// is what this model did first. It was rewritten to the single-writer form
+// because the exclusivity identity is an accident of N=2: with three inputs two
+// events fire together the moment one input passes both others, and pairwise
+// hysteretic preference stops being transitive. The single writer is idempotent
+// instead, which is a property that does not care how many inputs there are.
+// VMAX3 needs it; VMAX2 reads identically for free.
+//
+// The 300 mV default is not arbitrary: a 2:1 power mux with less separation
+// than that between its inputs is the documented oscillation case for real
+// parts of this class, because the load itself moves the selected rail down
+// toward the other one. Hysteresis has to exceed that load-induced droop
+// (Iload*ron plus the source impedance's own drop) or the block will chase its
+// own conduction. See stimuli/VMAX2.md, sequence 4.
+//
+// BREAK-BEFORE-MAKE is a digital sequence, because that is what it is in
+// silicon: open, wait, close. `tdead_ns` is in `timescale units (ns) and goes
+// straight to `#` -- the unit lives on the `timescale line, not in the code
+// (CLAUDE.md ground rules; same convention as generic_sr_nonoverlap's tnov).
+// The dead time protects against the failure the naive model cannot even
+// express: with both switches closed at once, INPUT1 and INPUT2 are shorted
+// through 2*ron, and two supplies fight through a milliohm path.
+//
+// The sequencer runs on *changes* of the request, never at t=0, so the t=0
+// value of VMAXSEL_INT comes from the `initial` block by a zero-delay path and
+// is defined before the first analog evaluation. If the request toggles again
+// inside the dead window the blocked sequencer does not re-enter; it wakes at
+// the end of the window and applies the request as it stands then, which is
+// the correct landing state.
+//
+// LRM/Symphony features (clauses verified against docs/lrm/, see
+// scripts/lrm_cite_check.py):
+//   above()        LRM-2023 §5.10, the monitored analog event above -- quoted
+//                  above for the property that decides this model's shape.
+//   analog event   LRM-2023 §7.3, quoted above; the grammar puts
+//   in a digital    `analog_event_functions` directly in `event_expression`
+//   context        (references/grammar_bnf.txt, `event_expression ::=`), which
+//                  is what makes `always @(above(...))` legal at all.
+//   x/z at the     LRM-2023 §7.3: "the value of the digital variable being accessed in the analog context goes either to x or z"
+//   boundary       is an error.
+//                  Nothing here can hand an x to the analog side: the switches
+//                  compare with `===` (generic_switch), so an unresolved
+//                  control reads as OPEN, and 2'b00 is a legal state of this
+//                  model rather than an error.
+//   `<+`           LRM-2023 §5.6: "The branch contribution statement is used in
+//                  the analog block to describe continuous-time behavior
+//                  between a module's analog nets and ports."
+//   connect module LRM-2023 §7.8: "Automatic insertion of connect modules is
+//                  performed when signals and ports with continuous time
+//                  domain and discrete time domain disciplines are connected
+//                  together." VMAXSEL_INT crosses that way to whatever consumes
+//                  it; inside this model the boundary is resolved by
+//                  generic_switch, which owns transition() at its point of use.
+//   $error         LRM-2023 §9.7, severity tasks -- the relational guard below
+//                  prints at t=0 and the run continues.
+//   one analog block per module -- a Symphony restriction, NOT the LRM (see
+//                  ../../../.claude/skills/verilog-ams/symphony_deviations.md
+//                  row 2). Hence one analog block for iq, and a plain `initial`
+//                  block for the seed and the guard.
+//
+// Composition: two generic_switch instances carry the current, one
+// generic_switch-shaped decision carries the commutation edge. No conductance
+// equation is re-derived here, and no charge is created: the load current on
+// VMAX is drawn from the selected INPUT, which is the property that makes
+// dropout and source droop observable at all.
+//
+// Ports: INPUT1/INPUT2/VMAX/VINT/GND are conservative `electrical`. Every
+// probe and every contribution is referred to the GND **port**, never to
+// implicit ground -- LRM-2023 §1.3 makes a single-net access a branch to "the
+// global reference node", so V(VMAX) would silently ignore this block's own
+// return path and mis-model any Kelvin or offset ground.
+//
+// Range guards: this module is not `generic_*` -- it is the SPICE-facing side
+// of the substitution boundary, so it owns a complete parameter set in
+// VMAX2_PARAM.vams, `` `include``d in the body with `from (...)` kept on every
+// line (pitfalls/parameters.md). The `initial` block below adds only what
+// `from` structurally cannot express: relations between two parameters.
+//
+// Limitations, stated plainly:
+//   - No UVLO and no supply sequencing. VINT is modelled as a bias rail that
+//     draws iq and provides the comparator reference, nothing more; the model
+//     keeps selecting normally however low VINT goes. If VINT in your design is
+//     derived FROM VMAX (a bootstrapped internal rail), this model does not
+//     capture that loop -- say so and it becomes a different block.
+//   - No reverse-current blocking. A real back-to-back FET pair blocks
+//     source-to-source conduction when the deselected input is higher; here the
+//     deselected path is a plain roff resistor, so a small reverse current
+//     flows. Sized at 100 MOhm it is nanoamps, but it is not a diode.
+//   - iq is constant: no active/standby split, no VINT or temperature
+//     dependence.
+//   - The comparator is ideal apart from its hysteresis: no input offset, no
+//     propagation delay, no bandwidth. The only latency between a crossing and
+//     a switch command is the digital tick the event is scheduled onto
+//     (LRM-2023 §7.3: "shall be scheduled in the digital domain at the nearest digital time tick").
+//   - In a pure dc SWEEP a switchover is entered but its `#tdead_ns` make step
+//     cannot complete, since digital time does not advance -- the model reports
+//     2'b00 from that point on. It fails to the safe state (both open, VMAX on
+//     the roff divider), never to cross-conduction. Read selection state from a
+//     transient run, or set tdead_ns = 0 for a dc characterisation sweep.
+
+//
+// Symphony: not yet elaborated. No simulator has run this file — the repo
+// has no compile step, so "passes every check" means it satisfies the
+// structural and citation rules, NOT that Symphony accepts it. Update this
+// line to `// Symphony: elaborated <YYYY-MM-DD>, <version>` once it has.
+// Elaborate this one before building on it: `always @(above(...))` has no
+// precedent anywhere in src/models/, and "elaborating is not evidence" cuts
+// both ways -- give it a dc sweep and an ac run, not just a transient.
+
+`timescale 1ns / 1ps
+`include "disciplines.vams"
+`include "constants.vams"
+
+module VMAX2 (
+    VINT, GND, INPUT1, INPUT2, VMAX, VMAXSEL_INT
+);
+  input  VINT, GND, INPUT1, INPUT2;
+  output VMAX;
+  electrical VINT, GND, INPUT1, INPUT2, VMAX;
+
+  output reg [1:0] VMAXSEL_INT;   // 01 = INPUT1, 10 = INPUT2, 00 = dead time
+  integer          sel_req;       // comparator state: index 1..2 of the requested input
+  integer          best;          // arg-max working variable (digital domain only)
+  real             v1, v2;        // samples taken at the trigger instant
+  real             vbest, vinc;
+
+`include "VMAX2_PARAM.vams"
+
+  // Seed first, validate last, in ONE initial block: two initial blocks have no
+  // defined order at t=0, which makes a separate guard a race that reports
+  // spurious errors as readily as it misses real ones (pitfalls/parameters.md).
+  // The seed is what gives VMAXSEL_INT a defined value at t=0 without waiting
+  // for a delay, so the first analog evaluation never sees an x.
+  initial begin
+    sel_req     = prio;
+    VMAXSEL_INT = (prio == 2) ? 2'b10 : 2'b01;
+
+    // Only the relations `from (...)` cannot carry. Every single-parameter
+    // bound is already enforced at elaboration in VMAX2_PARAM.vams.
+    if (ron >= roff)
+      $error("VMAX2 %m: ron=%g >= roff=%g -- the selected path is not the low-impedance one", ron, roff);
+    if (vtol >= vhys)
+      $error("VMAX2 %m: vtol=%g >= vhys=%g -- the event tolerance swamps the hysteresis band, so the takeover threshold is not resolvable", vtol, vhys);
+  end
+
+  // --- Conducting paths -------------------------------------------------
+  // One vetted switch per input; VMAXSEL_INT drives them directly, so the
+  // published flag and the analog state are the same signal by construction.
+  generic_switch #(.ron(ron), .roff(roff), .trise(trise), .tfall(tfall))
+      u_sw1 (.p(INPUT1), .n(VMAX), .ctrl(VMAXSEL_INT[0]));
+  generic_switch #(.ron(ron), .roff(roff), .trise(trise), .tfall(tfall))
+      u_sw2 (.p(INPUT2), .n(VMAX), .ctrl(VMAXSEL_INT[1]));
+
+  // --- Auctioneering comparator: two triggers, ONE writer ----------------
+  // Same shape as VMAX3, which needs it; see the header. The events only wake
+  // the block, the block decides.
+  always @( above(V(INPUT1, GND) - V(INPUT2, GND) - vhys, ttol, vtol)
+         or above(V(INPUT2, GND) - V(INPUT1, GND) - vhys, ttol, vtol) ) begin
+    v1 = V(INPUT1, GND);
+    v2 = V(INPUT2, GND);
+
+    // Stage 1: arg-max, strict `>` so an exact tie keeps the lowest index.
+    best  = 1;
+    vbest = v1;
+    if (v2 > vbest) begin best = 2; vbest = v2; end
+
+    // Stage 2: hysteresis, applied once, against the incumbent -- which is the
+    // current REQUEST, not the conducting switch, so a challenger arriving
+    // mid-dead-window is measured against where the block is heading.
+    vinc = (sel_req == 2) ? v2 : v1;
+    if (best != sel_req && vbest > vinc + vhys)
+      sel_req = best;
+  end
+
+  // --- Break-before-make sequencer --------------------------------------
+  // Triggers on a CHANGE of sel_req only, so it never runs at t=0 and never
+  // races the seed above. Open, wait, close -- in that order, always.
+  always @(sel_req) begin
+    VMAXSEL_INT = 2'b00;                        // break
+    #tdead_ns;                                  // dead time, in `timescale units (ns)
+    VMAXSEL_INT = (sel_req == 2) ? 2'b10 : 2'b01;   // make
+  end
+
+  // --- Supply -----------------------------------------------------------
+  analog begin
+    // Quiescent draw of the comparator and gate drivers. Constant, so it adds
+    // no discontinuity and needs no smoothing; it exists so VINT and GND are
+    // load-bearing ports rather than decoration.
+    I(VINT, GND) <+ iq;
+  end
+endmodule
