@@ -18,6 +18,7 @@ the rest stand in for a SPICE subcircuit and own a complete parameter set in a
 | [`generic_vlim_isource`](generic_vlim_isource.vams) | analog | `generic_*` | voltage-limited (compliance-limited) current source, two-terminal, conservative, with rail-referred compliance |
 | [`generic_vlim_isource_wrapper`](generic_vlim_isource_wrapper.vams) | analog | `generic_*` | SMU-style range ladder over generic_vlim_isource. One decade range per row, selected by index |
 | [`generic_clkgen`](generic_clkgen.vams) | converters | `generic_*` | gated digital clock source (enable -> periodic clk) |
+| [`generic_comparator`](generic_comparator.vams) | converters | `generic_*` | voltage comparator: differential electrical inputs, hysteresis, input-referred offset, propagation delay, digital output |
 | [`generic_latch`](generic_latch.vams) | converters | `generic_*` | level-sensitive SR (set/reset) latch, all-digital, behavioral. Defaults tuned to match a cross-coupled 2-NOR implementation |
 | [`generic_sr_nonoverlap`](generic_sr_nonoverlap.vams) | converters | `generic_*` | SR-latch two-phase non-overlapping clock generator (clk -> phi1, phi2) |
 | [`generic_switch`](generic_switch.vams) | converters | `generic_*` | ideal analog switch, smooth on/off conductance blend |
@@ -133,6 +134,29 @@ the rest stand in for a SPICE subcircuit and own a complete parameter set in a
 |-----------|---------|-------|
 | `tperiod` | `1000.0` | — (runtime guard) |
 | `duty` | `0.5` | — (runtime guard) |
+
+## `generic_comparator`
+
+`src/models/converters/generic_comparator.vams` — strategy: `docs/models/generic_comparator.md`, stimuli: `stimuli/generic_comparator.md`
+
+| Port | Direction | Discipline / net |
+|------|-----------|------------------|
+| `vp` | input | `electrical` |
+| `vn` | input | `electrical` |
+| `gnd` | input | `electrical` |
+| `out` | output | `reg` |
+| `outb` | output | `wire` |
+
+| Parameter | Default | Range |
+|-----------|---------|-------|
+| `voffset` | `0.0` | — (runtime guard) |
+| `vhys` | `1m` | — (runtime guard) |
+| `ttol` | `1n` | — (runtime guard) |
+| `vtol` | `1u` | — (runtime guard) |
+| `tpd_ns` | `10.0` | — (runtime guard) |
+| `rin` | `1T` | — (runtime guard) |
+| `cin` | `1f` | — (runtime guard) |
+| `outinit` | `0` | — (runtime guard) |
 
 ## `generic_latch`
 

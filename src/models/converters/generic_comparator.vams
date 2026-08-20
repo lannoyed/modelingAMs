@@ -1,0 +1,250 @@
+// generic_comparator.vams — voltage comparator: differential electrical inputs,
+// hysteresis, input-referred offset, propagation delay, digital output.
+//
+// Why: this is the library's analog->digital boundary primitive. Every block
+// that turns a continuous voltage into a one-bit fact -- a 1-bit quantizer, a
+// zero-crossing detector, a PWM ramp comparator, an over-voltage flag, the
+// front half of a clocked latch -- needs the same three things: a threshold
+// with memory, an input-referred error, and a finite response time. Today that
+// decision is open-coded inside whatever model needs it (VMAX2 and VMAX3 each
+// carry their own auctioneering comparator inline), which is one copy of the
+// event pair per site.
+//
+// Level-sensitive only, ON PURPOSE. Clocking a comparator is composition, not a
+// port: feed `out` into generic_latch's s/r, or gate it with generic_clkgen.
+// Folding a `clk` port in here would duplicate that latch's power-up and
+// illegal-state policy in a second place.
+//
+// THE OUTPUT IS A DIGITAL NET, NOT A DRIVEN RAIL. That follows the repo's
+// boundary rule rather than taste: Symphony's automatic D2A resolves an
+// electrical<->wire boundary and the RECEIVING analog block smooths at its own
+// point of use (pitfalls/connect_rules.md, 2026-07-01 revision). Every consumer
+// in this library is already shaped for it -- generic_switch takes `wire ctrl`,
+// generic_latch takes `wire s, r`. An electrical output here would hand them a
+// rail voltage they would immediately have to re-threshold, i.e. a second
+// comparator inside the automatic A2D. Consequence worth stating plainly: this
+// module owns NO transition() and no connect module. It has no digital signal
+// entering its analog block, so there is no edge here to smooth; that
+// obligation belongs to whoever consumes `out` in an analog context.
+//
+// THE SELECTION, AND WHY IT IS above() AND NOT cross(): the decision is made by
+// two monitored analog events evaluated in the digital context. cross() -- the
+// obvious choice -- never fires before time advances or in a non-transient
+// analysis (LRM-2023 §5.10):
+//
+//   > The cross() function will not generate events for non-transient analyses, such as ac,
+//   > dc, or noise analyses of SPICE (see 4.6.1), but the above() function can.
+//
+// A comparator stuck at its power-up seed through the whole operating point and
+// every dc sweep point is not a comparator. above() also triggers during
+// initialization and dc analysis, so the operating point lands on the correct
+// decision. Detecting these in an always block is the mixed-signal construct of
+// LRM-2023 §7.3:
+//
+//   > In Verilog-AMS HDL, monitored continuous events can be detected in a discrete context. The arguments to
+//   > these events are in the continuous context.
+//
+// HYSTERESIS FALLS OUT OF THE EVENT PAIR. above() triggers only on a rising
+// crossing of zero, so with vd = V(vp,gnd) - V(vn,gnd) + voffset the two events
+//
+//     above( +vd - vhys/2 )   -> out takes the high decision
+//     above( -vd - vhys/2 )   -> out takes the low decision
+//
+// are inert inside the +/-vhys/2 dead band: neither expression is rising
+// through zero there, so the last decision holds. No state-dependent threshold
+// expression (which would change discontinuously at the instant its own event
+// fires), no second comparator, no latch. At vhys = 0 the pair degenerates
+// correctly to +vd and -vd. Same construction as VMAX2's auctioneering pair.
+//
+// THE EVENTS ARE TRIGGERS, NOT DECISIONS. They say "the ordering may have
+// changed by more than half the window"; a single writer then samples vd and
+// applies the window. With two outcomes the two guards are mutually exclusive
+// for any vhys > 0, so a pair of one-line writers would work here too -- the
+// single writer is used because it is *idempotent*, which is the property that
+// still holds when vhys = 0 lets both events land in the same digital tick, or
+// when a re-evaluation lands back inside the dead band.
+//
+// LRM/Symphony features (clauses verified against docs/lrm/, see
+// scripts/lrm_cite_check.py):
+//   above()        LRM-2023 §5.10, the monitored analog event above. The
+//                  property that decides this model's shape, stated positively:
+//                  "The above() function is almost identical to the cross() function, except that it also triggers during initialization or dc analysis."
+//                  Its tolerances are optional and shall be non-negative when
+//                  specified -- hence the ttol/vtol guards below.
+//   analog event   LRM-2023 §7.3, quoted above; the grammar puts
+//   in a digital   `analog_event_functions` directly in `event_expression`
+//   context        (references/grammar_bnf.txt), which is what makes
+//                  `always @(above(...))` legal at all.
+//   one writer,    LRM-2023 §7.2.2: "shall be an error to assign to a given variable in both contexts."
+//   one context    `state`, `out` and `vd` are digital-only; the analog block
+//                  reads none of them and writes none of them.
+//   ddt()          LRM-2023 §4.5: "The ddt operator computes the time derivative of its argument, as shown in Table 4-17."
+//                  -- the input capacitance below.
+//   `<+`           LRM-2023 §5.6: "The branch contribution statement is used in
+//                  the analog block to describe continuous-time behavior
+//                  between a module's analog nets and ports."
+//   connect module LRM-2023 §7.8: "Automatic insertion of connect modules is
+//                  performed when signals and ports with continuous time
+//                  domain and discrete time domain disciplines are connected
+//                  together." That is the boundary `out` crosses at its
+//                  CONSUMER, which is why none is declared here.
+//   $error         LRM-2023 §9.7, severity tasks -- the guards below print at
+//                  t=0 and the run continues.
+//   one analog block per module -- a Symphony restriction, NOT the LRM (see
+//                  ../../../.claude/skills/verilog-ams/symphony_deviations.md
+//                  row 2). Hence one analog block for the input loading, and a
+//                  plain `initial` block for the seed and the guards.
+//
+// Ports: vp/vn/gnd are conservative `electrical`. Every probe and every
+// contribution is referred to the gnd PORT, never to implicit ground --
+// LRM-2023 §1.3 makes a single-net access a branch to "the global reference node",
+// so V(vp) would silently ignore this block's own return path and mis-model any
+// offset or Kelvin ground.
+//
+// The inputs are conservative because a comparator input is a real pin: it
+// draws bias current and presents capacitance to whatever drives it. rin/cin
+// model that instead of asserting it away, and they are what makes the analog
+// block earn its place -- without them vp/vn are read-only probes and this is a
+// digital module wearing electrical ports (patterns/converter.md). They also
+// guarantee each input node a DC path, so an input that is driven and then
+// released cannot strand the matrix.
+//
+// Range guards: this module is `generic_*`, so its values arrive as overrides
+// from an instantiating model, never from a SPICE netlist. Bare ANSI header, no
+// `from`/`exclude` (Symphony rejects a `value_range` inside `#( ... )`,
+// symphony_deviations.md row 1), ranges checked at runtime. Seed first,
+// validate last, in ONE initial block -- two initial blocks have no defined
+// order at t=0 (pitfalls/parameters.md). `$error` PRINTS and the run continues;
+// only `$fatal` terminates.
+//
+// One deliberate improvement on the generic_switch skeleton: gin is clamped at
+// ELABORATION, not merely reported at t=0. An `initial` guard runs after
+// elaboration has already evaluated every localparam, so generic_switch's
+// `localparam real gon = 1.0/ron;` divides by zero on `#(.ron(0))` and the
+// guard only narrates it afterwards. The ternary below makes the same override
+// cost a diagnostic and a wrong-but-finite conductance instead of an Inf in the
+// Jacobian.
+//
+// Limitations, stated plainly:
+//   - Ideal decision, no linear region. There is no finite open-loop gain and
+//     no input-referred noise: the transfer is a step at the threshold. Do NOT
+//     put this inside a feedback loop expecting an amplifier -- that block is
+//     an OTA (patterns/opamp.md); threshold its output instead.
+//   - The propagation delay is TRANSPORT, not inertial. `out <= #(tpd_ns)`
+//     schedules each update independently, so an input pulse shorter than
+//     tpd_ns still appears at the output at full width. A real comparator has a
+//     minimum resolvable pulse width and would swallow it.
+//   - In a pure dc SWEEP the decision is correct but `out` is not: digital time
+//     does not advance, so the `#tpd_ns` update never lands and `out` holds
+//     `outinit` from the first sweep point on. Set tpd_ns = 0 for a dc
+//     characterisation sweep, or read the decision from a transient run. Same
+//     mechanism as VMAX2's `#tdead_ns` in dc.
+//   - No supply ports and no quiescent current: with no output driver there is
+//     no supply-dependent behavior to model, so an iq here would be decoration.
+//     No supply also means no UVLO and no output-level scaling.
+//   - No overdrive-dependent delay (a real comparator is slower near the
+//     threshold), no slew or bandwidth limit on the input stage, no
+//     common-mode input range, no kickback from the decision back onto vp/vn.
+//   - Offset is static: no drift, no temperature or common-mode dependence.
+
+//
+// Symphony: not yet elaborated. No simulator has run this file — the repo
+// has no compile step, so "passes every check" means it satisfies the
+// structural and citation rules, NOT that Symphony accepts it. Update this
+// line to `// Symphony: elaborated <YYYY-MM-DD>, <version>` once it has.
+// Elaborate this one before building on it: `always @(above(...))` has
+// precedent only in VMAX2/VMAX3, which have not been elaborated either, and
+// "elaborating is not evidence" cuts both ways -- give it a dc sweep and an ac
+// run, not just a transient.
+
+`timescale 1ns / 1ps
+`include "disciplines.vams"
+
+module generic_comparator #(
+    parameter real    voffset = 0.0,   // input-referred offset [V], added to (vp - vn); unbounded -- either sign is physical, and a comparator's offset is exactly the thing you sweep
+    parameter real    vhys    = 1m,    // TOTAL hysteresis window [V]; the thresholds sit at +/- vhys/2. 0 = ideal comparator, no dead band
+    parameter real    ttol    = 1n,    // above() time tolerance [s]; 0 = let the simulator choose
+    parameter real    vtol    = 1u,    // above() expression tolerance [V]; 0 = let the simulator choose. Must be well inside vhys/2
+    parameter real    tpd_ns  = 10.0,  // propagation delay [ns] -- `timescale units, fed straight to `#`; the unit lives on the `timescale line, not in the code
+    parameter real    rin     = 1T,    // input resistance to gnd, per input [Ohm]; must be > 0
+    parameter real    cin     = 1f,    // input capacitance to gnd, per input [F]; must be >= 0
+    parameter integer outinit = 0      // power-up value of `out`, before the first above() resolves the decision
+) (
+    vp, vn, gnd, out, outb
+);
+  input      vp, vn, gnd;
+  electrical vp, vn, gnd;
+
+  output out, outb;
+  reg    out;                  // driven procedurally by the output stage -> reg
+  wire   outb;
+
+  reg    state;                // the decision itself, digital domain only
+  real   vd;                   // offset-corrected differential input, sampled at a trigger instant
+
+  // Elaboration-time clamp, not just a t=0 diagnostic: see the header note.
+  // A guard cannot un-evaluate a localparam that elaboration has already read.
+  localparam real gin = 1.0 / ((rin > 0.0) ? rin : 1.0e12);
+
+  // Strict complement -- unlike generic_latch's qn there is no state where it
+  // can diverge, so an assign is enough. It earns its line by saving every
+  // differentially-clocked consumer an inverter and its skew.
+  assign outb = ~out;
+
+  // Seed first, validate last, in ONE initial block. The seed is what gives
+  // `out` a defined value at t=0 by a zero-delay path, so nothing downstream
+  // ever samples an x while the first analog solve is still resolving.
+  initial begin
+    state = (outinit != 0);
+    out   = (outinit != 0);
+
+    if (vhys < 0.0)
+      $error("generic_comparator %m: vhys=%g < 0 -- hysteresis is a window width, not a threshold", vhys);
+    if (rin <= 0.0)
+      $error("generic_comparator %m: rin=%g out of range (0:inf) -- gin fell back to 1e-12 S at elaboration", rin);
+    if (cin < 0.0)
+      $error("generic_comparator %m: cin=%g < 0 -- a negative input capacitance is not a physical load", cin);
+    if (ttol < 0.0)
+      $error("generic_comparator %m: ttol=%g < 0 -- above() tolerances shall be non-negative", ttol);
+    if (vtol < 0.0)
+      $error("generic_comparator %m: vtol=%g < 0 -- above() tolerances shall be non-negative", vtol);
+    if (tpd_ns < 0.0)
+      $error("generic_comparator %m: tpd_ns=%g < 0 [ns] -- a propagation delay cannot run backwards", tpd_ns);
+
+    // Relations `from (...)` structurally cannot carry, so they live here.
+    if (vhys > 0.0 && vtol >= 0.5 * vhys)
+      $error("generic_comparator %m: vtol=%g >= vhys/2=%g -- the event tolerance swamps the threshold, so the crossing is not resolvable", vtol, 0.5 * vhys);
+    if (vhys == 0.0)
+      $warning("generic_comparator %m: vhys=0 -- ideal comparator, no dead band; any input noise within vtol of the threshold will chatter");
+  end
+
+  // --- Decision: two triggers, ONE writer -------------------------------
+  // The events only wake the block; the block decides. See the header for why
+  // this is above() and not cross(), and why the writer is single.
+  always @( above( (V(vp, gnd) - V(vn, gnd) + voffset) - 0.5 * vhys, ttol, vtol)
+         or above((V(vn, gnd) - V(vp, gnd) - voffset) - 0.5 * vhys, ttol, vtol) ) begin
+    vd = V(vp, gnd) - V(vn, gnd) + voffset;      // sampled at the trigger instant
+
+    if      (vd >  0.5 * vhys) state = 1'b1;
+    else if (vd < -0.5 * vhys) state = 1'b0;
+    // else: inside the dead band -- hold. Writing nothing is the whole of the
+    // hysteresis behavior, and it makes the block idempotent under a repeated
+    // or unexpected trigger.
+  end
+
+  // --- Output stage: propagation delay ----------------------------------
+  // Triggers on a CHANGE of `state` only, so it never runs at t=0 and never
+  // races the seed above. tpd_ns is in `timescale units (ns), straight to `#`.
+  always @(state)
+    out <= #(tpd_ns) state;
+
+  // --- Input loading ----------------------------------------------------
+  analog begin
+    // Each input presents a resistance and a capacitance to the gnd PORT.
+    // Units: V*S = A, and ddt(F*V) = ddt(coulombs) = A. Constant, continuous,
+    // no discontinuity to smooth -- and no digital signal enters this block,
+    // which is why there is no transition() anywhere in this module.
+    I(vp, gnd) <+ V(vp, gnd) * gin + ddt(cin * V(vp, gnd));
+    I(vn, gnd) <+ V(vn, gnd) * gin + ddt(cin * V(vn, gnd));
+  end
+endmodule
