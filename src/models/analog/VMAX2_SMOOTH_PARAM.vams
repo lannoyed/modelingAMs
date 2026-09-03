@@ -1,0 +1,59 @@
+// VMAX2_SMOOTH_PARAM.vams — default parameter values for VMAX2_SMOOTH.
+//
+// `` `include``d in VMAX2_SMOOTH's module **body**, after its port and discipline
+// declarations. Each line is a complete, `;`-terminated `parameter_declaration`,
+// which is what a module body accepts — LRM-2023 §A.1.4,
+// `non_port_module_item ::= ... | { attribute_instance } parameter_declaration ;`.
+// Do not splice this shape into a `#( ... )` parameter port list: that context
+// chains whole declarations with commas and no terminator (§A.1.3).
+//
+// Why a SPICE-facing model owns an external parameter file at all: VMAX2_SMOOTH
+// stands in for a subcircuit, and that subcircuit hands over no parameters --
+// swap the netlist out and the values come from nowhere. `generic_*` models have
+// the opposite problem and never include a file like this: their values always
+// arrive through instantiation overrides. See pitfalls/parameters.md.
+//
+// `from (...)` stays on every line. A body-level `value_range` is not the
+// construct Symphony rejects (symphony_deviations.md row 1 is specific to a
+// `value_range` inside `#( ... )`), so this side of the split gets
+// elaboration-time bounding with no workaround. What `from` CANNOT express is a
+// relation between two parameters (ron vs. roff) or a bound stated in terms of a
+// discipline macro (vknee vs. `VOLTAGE_ABSTOL`); both are checked in
+// VMAX2_SMOOTH's `initial` guard.
+//
+// Four parameters, against VMAX2's ten. Everything that vanished -- vhys, ttol,
+// vtol, prio, tdead_ns, trise, tfall -- parameterised the discrete machinery this
+// model does not have: the comparator's hysteresis and event tolerances, its
+// power-up default, the break-before-make window, and the commutation edge that
+// transition() needed. A continuous blend needs one number instead, vknee, and
+// that number is the model's whole design axis (docs/models/VMAX2_SMOOTH.md).
+//
+// Defaults are sized on a TPS2121-class 2:1 power mux (56 mOhm path, ~300 uA
+// active quiescent current). They describe a plausible discrete part, not a
+// specific silicon implementation -- override them from the netlist that
+// instantiates this model.
+
+// --- conducting paths ---
+parameter real ron   = 56m   from (0:inf);   // selected-path resistance [Ohm] -- sets the dropout Iload*ron. Because g1+g2 is constant, that dropout holds at EVERY differential, mid-changeover included
+parameter real roff  = 100M  from (0:inf);   // deselected-path resistance [Ohm] once the inputs are well separated; finite ON PURPOSE, a node with no DC path is a convergence hazard
+
+// --- commutation ---
+// The single design knob. It is the width of the changeover measured in the
+// INPUT differential, and it sets three quantities at once, all of which improve
+// together as it shrinks (coefficients are exact constants of tanh, verified
+// numerically -- see docs/models/VMAX2_SMOOTH.md):
+//
+//     worst-case droop below max(INPUT1,INPUT2) = 0.1392 * vknee
+//     peak input-to-input current               = 0.1119 * vknee / ron
+//     load-sharing band                         = +/- ~5 * vknee
+//
+// At the 1 mV default and ron = 56 mOhm: 139 uV, 2.0 mA, +/-5 mV. What shrinking
+// it costs is solver stiffness, and there is a hard floor -- a knee narrower than
+// `VOLTAGE_ABSTOL is one no accepted Newton iterate can land inside, which turns
+// this model back into the hard switch it exists to replace (pitfalls/smoothing.md
+// Rule 1). VMAX2_SMOOTH clamps to 10*`VOLTAGE_ABSTOL = 10 uV at elaboration and
+// says so at t=0; `from` cannot express that bound because it is a macro.
+parameter real vknee = 1m    from (0:inf);   // commutation knee width [V]
+
+// --- supply ---
+parameter real iq    = 300u  from [0:inf);   // quiescent current drawn from VINT [A]

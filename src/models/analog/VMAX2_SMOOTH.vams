@@ -1,0 +1,275 @@
+// VMAX2_SMOOTH.vams — 2:1 maximum-voltage selector ("auctioneering" power-path
+// mux) with CONTINUOUS commutation and no control signals.
+//
+// VMAX is fed by whichever of INPUT1/INPUT2 is higher, through a real conducting
+// path, and the changeover between the two paths is part of the solved DC
+// characteristic rather than a scheduled event.
+//
+// Topology -- two voltage-controlled conductances and a bias draw, nothing else:
+//
+//     INPUT1 --[ g1 = f(+V(INPUT1,INPUT2)) ]--+
+//                                              +-- VMAX
+//     INPUT2 --[ g2 = f(-V(INPUT1,INPUT2)) ]--+
+//
+//     VINT ---[ iq ]--- GND
+//
+// WHY THIS MODEL EXISTS BESIDE VMAX2. Two requirements, pointing the same way.
+//
+// (1) The current must come out of the inputs. VMAX is a rail feeding a load,
+// not a value. The one-line signal-flow form -- V(VMAX) <+ max of two probes --
+// creates the load current out of nothing, so dropout, source droop and
+// input-to-input conduction are all unobservable. Both branches below are
+// conservative: every microamp reaching VMAX has left an INPUT.
+//
+// (2) No changeover may be missed. VMAX2 solves the same problem with a
+// hysteretic comparator, a break-before-make sequencer and a published
+// VMAXSEL_INT state, and its changeover is therefore an event-driven digital
+// decision. That gives it six structural ways to be late, wrong, or absent --
+// above()'s ttol/vtol tolerances; the digital tick the event is scheduled onto;
+// vhys deliberately refusing any takeover narrower than 300 mV; the tdead_ns
+// window during which VMAX is on neither path; a dc sweep in which that window
+// can never complete; and two crossings inside one window collapsing into one.
+// Every one of them is discrete. This model has no discrete domain at all: no
+// digital port, no always block, no event, no state. A transition cannot be
+// missed because there is no transition to miss -- there is one continuous
+// conductance surface over V(INPUT1,INPUT2), and the solver's own Newton and LTE
+// machinery tracks it the way it tracks any other nonlinear branch.
+//
+// The two models are siblings, not versions. Use this one when no selection flag
+// is needed and no changeover may be missed; use VMAX2 when the hysteresis, the
+// dead time or the published state is itself the thing under study -- this model
+// cannot reproduce the chatter a real hysteretic part exhibits, because it has
+// no state to chatter between. docs/models/VMAX2_SMOOTH.md, "Rejected
+// alternatives", says why deleting VMAXSEL_INT from VMAX2 does not get you here.
+//
+// THE BLEND, AND THE FOUR PROPERTIES THAT FALL OUT OF IT. With
+// wsel = 1/2*(1 + tanh(dv/vknee)), a C^infinity strictly monotone map into (0,1):
+//
+//   (a) g1 + g2 = gon + goff, INDEPENDENT OF dv. So the dropout is exactly
+//       Iload*ron at every operating point, mid-changeover included -- 5.600 mV
+//       at 100 mA, 112.000 mV at 2 A. A hard-switched selector cannot say that:
+//       during its dead time its path impedance is roff/2.
+//
+//   (b) Unloaded, V(VMAX) = wsel*V1 + (1-wsel)*V2, so the shortfall below the
+//       true max is (1-wsel)*|dv|. It is zero at dv = 0 (equal inputs -- the
+//       average IS the max), zero far outside the knee, and peaks between:
+//           max droop = 0.1392 * vknee   at |dv| = 0.639 * vknee
+//       Both coefficients are exact constants of tanh, independent of ron, roff
+//       and the absolute rail voltage. 139 uV at the 1 mV default.
+//
+//   (c) In the knee both paths conduct, so current flows from the higher input
+//       into the lower one through ron/(wsel*(1-wsel)):
+//           peak input-to-input current = 0.1119 * vknee / ron
+//       2.0 mA at the defaults, scaling LINEARLY with vknee. That is what makes
+//       vknee the one meaningful knob here.
+//
+//   (d) tanh saturates exponentially, so the deselected path is off in any
+//       practical sense within a few vknee: 22.7 Ohm at 3*vknee, 1.23 kOhm at
+//       5*vknee, and roff past ~15*vknee (15 mV of separation at the default),
+//       where the model is indistinguishable from a hard selector.
+//
+// WHY A SIGMOID WEIGHT AND NOT smoothmax(). Reaching for the repo's smooth-max
+// machinery is the reflex, and it is the wrong tool: smoothmax smooths a VALUE,
+// and feeding its result to V(VMAX) <+ ... is precisely the signal-flow form
+// requirement (1) forbids. What is smoothed here is a WEIGHT on two
+// conductances, so the natural object is a sigmoid -- and its argument is
+// already a voltage, so there is no domain conversion to get wrong.
+//
+// Rule 1 of pitfalls/smoothing.md still applies verbatim, and it is the one
+// numerical trap in this model: a knee narrower than `VOLTAGE_ABSTOL is a knee no
+// accepted Newton iterate can ever land inside, so the solver samples only the
+// two saturated tails, sees an abrupt goff -> gon conductance step, and the model
+// degrades SILENTLY into the hard switch it was built to replace -- losing the
+// one property it exists for. Because vknee is already in the solver's domain the
+// floor needs no conversion factor; it is applied at elaboration below and
+// reported at t=0, so a too-small override costs a diagnostic rather than a
+// silent hard switch. Rules 2 (min-anchored form) and 3 (composition order) do
+// not engage: nothing here subtracts two large operands, and nothing is composed.
+//
+// NO CONNECT MODULE, AND NO transition(). There is no electrical<->wire boundary
+// anywhere in this module, so pitfalls/connect_rules.md does not engage at all.
+// And the repo's reflex to smooth every commutation edge with transition() is
+// misapplied here: transition()'s domain is piecewise-constant waveforms
+// (LRM-2023 §4.5.8), and this module has no piecewise-constant quantity. tanh of
+// a continuous node voltage is already C^infinity; wrapping it would inject a
+// spurious time constant into a commutation that physically has none.
+//
+// THE SELECTION IS FULLY FLOATING. The blend reads one differential branch probe,
+// V(INPUT1,INPUT2), so no part of the decision is referred to GND -- GND is
+// load-bearing only for iq. VMAX2 writes the same quantity as
+// V(INPUT1,GND) - V(INPUT2,GND), which is algebraically identical but reads a
+// node that has nothing to do with the comparison; a ground offset or a Kelvin
+// return cannot perturb this model's selection even in principle. Note the branch
+// probes below are all two-net on purpose: LRM-2023 §5.6 makes a single-net
+// access a branch to the global reference node -- "If the second net is not specified, the global reference node"
+// (ground) is used as the reference net -- which would silently ignore this
+// block's own return path.
+//
+// LRM/Symphony features (clauses verified against docs/lrm/, see
+// scripts/lrm_cite_check.py):
+//   tanh()         LRM-2023 §4.4, the analog math functions, valid over "All x"
+//                  -- it saturates rather than overflowing, so dv/vknee_eff may
+//                  be 1e7 (100 V across a 10 uV knee) with no special-casing.
+//                  That is the reason the blend is a tanh and not an exp-based
+//                  logistic, which would overflow on the same argument.
+//   `<+`           LRM-2023 §5.6: "The branch contribution statement is used in
+//                  the analog block to describe continuous-time behavior
+//                  between a module's analog nets and ports."
+//   `VOLTAGE_ABSTOL  LRM-2023 §D.1, the standard electrical discipline's own
+//                  abstol (1e-6 V), arriving with `include "disciplines.vams".
+//                  Standard disciplines inherit Annex D's tolerances; nothing is
+//                  overridden here and no project discipline is declared.
+//   $error         LRM-2023 §9.7, severity tasks -- the guard below prints at t=0
+//                  and the run continues.
+//   one analog block per module -- a Symphony restriction, NOT the LRM (see
+//                  ../../../.claude/skills/verilog-ams/symphony_deviations.md
+//                  row 2). Hence one analog block, and a plain `initial` block
+//                  for the guard.
+//
+// Composition: none, and deliberately. generic_switch is the obvious candidate
+// and does not fit -- it takes a `wire` and does (ctrl === 1) ? gon : goff, a
+// two-valued conductance smoothed in TIME by transition(). What is needed here is
+// a conductance smooth in VOLTAGE, a different object that transition() cannot
+// express and that `===` would discard. Widening generic_switch to also accept a
+// real weight would give a primitive whose value is having no branches two
+// incompatible control modes. Two contributions are cheaper and clearer.
+//
+// Range guards: this module is not `generic_*` -- it is the SPICE-facing side of
+// the substitution boundary, so it owns a complete parameter set in
+// VMAX2_SMOOTH_PARAM.vams, `` `include``d in the body with `from (...)` kept on
+// every line (pitfalls/parameters.md). The `initial` block below adds only what
+// `from` structurally cannot express: a relation between two parameters, and a
+// bound stated in terms of a discipline macro.
+//
+// Limitations, stated plainly:
+//   - A small NEGATIVE incremental conductance looking into the deselected input.
+//     In the knee the lower input sinks current, and raising it both reduces the
+//     reverse drive V(VMAX,INPUTk) and increases that path's conductance; the
+//     second wins over part of the range:
+//         min dI2/dV2 = -0.0866/ron = -0.646 Ohm at ron = 56 mOhm, at |dv| = 1.305*vknee
+//     The DEPTH is set by ron alone and is completely independent of vknee --
+//     shrinking vknee narrows the region without making it shallower. Harmless
+//     when the inputs are stiff sources (two supply rails, the intended use),
+//     because the source conductance dominates and the node total stays positive;
+//     a genuine convergence hazard when an input is driven through more than
+//     ~0.6 Ohm AND sits within a couple of vknee of the other. This is intrinsic
+//     to the topology, not to tanh: a strictly positive input conductance needs
+//     |d ln g / d ln dv| <= 1, which no sharp turn-off satisfies. See the
+//     rejected rational-blend entry in docs/models/VMAX2_SMOOTH.md.
+//   - No chatter suppression, by construction. Two rails hovering within vknee of
+//     each other share the load smoothly instead of oscillating between paths.
+//     Arguably better than chattering -- and NOT what a real hysteretic part
+//     does. Use VMAX2 for that study.
+//   - The near-band deselected path is softer than VMAX2's flat roff: between
+//     ~2x and ~12x vknee of separation it is an exponentially rising impedance.
+//     More physical (a MOSFET leaving conduction), and more leakage.
+//   - No reverse-current blocking. The deselected path is a resistor, not a
+//     back-to-back FET pair, so a small reverse current flows when the deselected
+//     input is higher. Reverse blocking was considered and declined: it is a
+//     different block (ideal-diode OR-ing, comparing each input against the
+//     OUTPUT rather than against the other input).
+//   - No UVLO and no supply sequencing. VINT draws iq and nothing else; the block
+//     keeps selecting however low VINT goes. If VINT is bootstrapped from VMAX in
+//     your design, there is a start-up loop here this model does not capture.
+//   - iq is constant: no active/standby split, no VINT or temperature dependence.
+//   - No comparator offset. The changeover is centred on dv = 0 exactly; an
+//     offset would be a constant added to the tanh argument.
+
+//
+// Symphony: not yet elaborated. No simulator has run this file — the repo
+// has no compile step, so "passes every check" means it satisfies the
+// structural and citation rules, NOT that Symphony accepts it. Update this
+// line to `// Symphony: elaborated <YYYY-MM-DD>, <version>` once it has.
+// Every construct here already has precedent in src/models/ (a
+// voltage-controlled conductance contribution and an elaboration-time
+// localparam clamp), so this file carries less novelty risk than VMAX2's
+// always @(above(...)). Give it a dc sweep of the differential across the
+// knee anyway: that sweep is the entire model.
+
+`timescale 1ns / 1ps
+`include "disciplines.vams"
+`include "constants.vams"
+
+module VMAX2_SMOOTH (
+    VINT, GND, INPUT1, INPUT2, VMAX
+);
+  input  VINT, GND, INPUT1, INPUT2;
+  output VMAX;
+  electrical VINT, GND, INPUT1, INPUT2, VMAX;
+
+  real dv;        // input differential, V(INPUT1,INPUT2) -- the blend's only argument
+  real wsel;      // selection weight in (0,1): 1 = INPUT1 conducts, 0 = INPUT2
+  real g1, g2;    // the two path conductances [S]; g1 + g2 is invariant
+
+`include "VMAX2_SMOOTH_PARAM.vams"
+
+  // Parameter-time constants: computed once at elaboration, not per analog
+  // evaluation. Both divisors are bounded away from zero by `from (0:inf)` in
+  // the PARAM file, so neither can be evaluated on a bad value -- and unlike a
+  // forceable parameter, nothing can move them mid-run behind the guard's back.
+  localparam real gon  = 1.0 / ron;
+  localparam real goff = 1.0 / roff;
+
+  // The knee floor, in the SOLVER's domain (pitfalls/smoothing.md Rule 1). vknee
+  // is already a voltage, so no dV/dI conversion factor is needed -- this is the
+  // rare case where the floor is stated directly in the units the rule is about.
+  // Ten abstols is the same margin the rule's own worked example uses.
+  localparam real VKNEE_MIN  = 10.0 * `VOLTAGE_ABSTOL;              // 1e-5 V
+  localparam real vknee_eff  = (vknee > VKNEE_MIN) ? vknee : VKNEE_MIN;
+
+  // Clamp first (above, at elaboration), report second: the model must not be
+  // allowed to run with an unresolvable knee, and the engineer must not be left
+  // guessing why the waveform looks hard-switched. ONE initial block -- two have
+  // no defined order at t=0 (pitfalls/parameters.md).
+  initial begin
+    // Only what `from (...)` structurally cannot carry.
+    if (ron >= roff)
+      $error("VMAX2_SMOOTH %m: ron=%g >= roff=%g -- the selected path is not the low-impedance one", ron, roff);
+    // A relation to a discipline macro, not a literal, so it cannot live in a
+    // value_range. Below this the blend is narrower than the solver can resolve
+    // and the model silently becomes a hard switch -- the exact failure it exists
+    // to avoid -- so the clamp above has already overridden the request.
+    if (vknee < VKNEE_MIN)
+      $error("VMAX2_SMOOTH %m: vknee=%g is below the resolvable floor %g V (10*`VOLTAGE_ABSTOL); clamped to it, and the commutation is now as sharp as this solver can represent", vknee, VKNEE_MIN);
+  end
+
+  analog begin
+    // --- the auctioneering blend ---------------------------------------
+    // One differential probe. No GND, no VMAX: the decision compares the two
+    // inputs against each other and nothing else, which is what keeps it a max
+    // selector rather than an OR-ing controller and keeps it out of any loop
+    // through the output.
+    dv   = V(INPUT1, INPUT2);
+
+    // tanh, not a logistic: it is defined over "All x" (LRM-2023 §4.4) and
+    // saturates instead of overflowing, so a 100 V differential across a 10 uV
+    // knee -- dv/vknee_eff = 1e7 -- needs no special case. Strictly monotone, so
+    // the weight is single-valued and the characteristic cannot fold back.
+    wsel = 0.5 * (1.0 + tanh(dv / vknee_eff));
+
+    // Complementary weights between the same two endpoints. Two consequences,
+    // both load-bearing: g1 + g2 = gon + goff is invariant in dv, which is what
+    // makes the dropout exactly Iload*ron at EVERY differential including
+    // mid-changeover; and both conductances stay in [goff, gon], strictly
+    // positive, so no branch can ever present a negative conductance in
+    // isolation and VMAX always has a DC path (pitfalls/convergence.md).
+    g1   = goff + (gon - goff) * wsel;
+    g2   = goff + (gon - goff) * (1.0 - wsel);
+
+    // --- the conducting paths ------------------------------------------
+    // Conservative, both of them: the load current on VMAX is drawn from the
+    // inputs in proportion to the weights, which is the property that makes
+    // dropout, source droop and input-to-input conduction observable at all.
+    // Newton differentiates these symbolically, so the commutation enters the
+    // Jacobian directly -- that is the whole mechanism by which a changeover
+    // here cannot be missed.
+    I(INPUT1, VMAX) <+ V(INPUT1, VMAX) * g1;
+    I(INPUT2, VMAX) <+ V(INPUT2, VMAX) * g2;
+
+    // --- supply ---------------------------------------------------------
+    // Quiescent draw of the internal bias. Constant, so it adds no discontinuity
+    // and needs no smoothing; it exists so VINT and GND are load-bearing ports
+    // rather than decoration.
+    I(VINT, GND) <+ iq;
+  end
+endmodule

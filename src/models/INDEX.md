@@ -14,6 +14,7 @@ the rest stand in for a SPICE subcircuit and own a complete parameter set in a
 | Model | Class | Kind | Purpose |
 |-------|-------|------|---------|
 | [`VMAX2`](VMAX2.vams) | analog | SPICE-facing | 2:1 maximum-voltage selector ("auctioneering" power-path mux) |
+| [`VMAX2_SMOOTH`](VMAX2_SMOOTH.vams) | analog | SPICE-facing | 2:1 maximum-voltage selector ("auctioneering" power-path mux) with CONTINUOUS commutation and no control signals |
 | [`VMAX3`](VMAX3.vams) | analog | SPICE-facing | 3:1 maximum-voltage selector ("auctioneering" power-path mux) |
 | [`generic_vlim_isource`](generic_vlim_isource.vams) | analog | `generic_*` | voltage-limited (compliance-limited) current source, two-terminal, conservative, with rail-referred compliance |
 | [`generic_vlim_isource_wrapper`](generic_vlim_isource_wrapper.vams) | analog | `generic_*` | SMU-style range ladder over generic_vlim_isource. One decade range per row, selected by index |
@@ -46,6 +47,25 @@ the rest stand in for a SPICE subcircuit and own a complete parameter set in a
 | `vtol` | `1m` | `from [0:inf)` |
 | `prio` | `1` | `from [1:2]` |
 | `tdead_ns` | `5000` | `from [0:inf)` |
+| `iq` | `300u` | `from [0:inf)` |
+
+## `VMAX2_SMOOTH`
+
+`src/models/analog/VMAX2_SMOOTH.vams` — strategy: `docs/models/VMAX2_SMOOTH.md`, stimuli: `stimuli/VMAX2_SMOOTH.md`
+
+| Port | Direction | Discipline / net |
+|------|-----------|------------------|
+| `VINT` | input | `electrical` |
+| `GND` | input | `electrical` |
+| `INPUT1` | input | `electrical` |
+| `INPUT2` | input | `electrical` |
+| `VMAX` | output | `electrical` |
+
+| Parameter | Default | Range |
+|-----------|---------|-------|
+| `ron` | `56m` | `from (0:inf)` |
+| `roff` | `100M` | `from (0:inf)` |
+| `vknee` | `1m` | `from (0:inf)` |
 | `iq` | `300u` | `from [0:inf)` |
 
 ## `VMAX3`
