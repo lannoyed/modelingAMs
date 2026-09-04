@@ -1,0 +1,67 @@
+// VMAX2_DIODE_PARAM.vams — default parameter values for VMAX2_DIODE.
+//
+// `` `include``d in VMAX2_DIODE's module **body**, after its port and discipline
+// declarations. Each line is a complete, `;`-terminated `parameter_declaration`,
+// which is what a module body accepts — LRM-2023 §A.1.4,
+// `non_port_module_item ::= ... | { attribute_instance } parameter_declaration ;`.
+// Do not splice this shape into a `#( ... )` parameter port list: that context
+// chains whole declarations with commas and no terminator (§A.1.3).
+//
+// Why a SPICE-facing model owns an external parameter file at all: VMAX2_DIODE
+// stands in for a subcircuit, and that subcircuit hands over no parameters --
+// swap the netlist out and the values come from nowhere. `generic_*` models have
+// the opposite problem and never include a file like this. See
+// pitfalls/parameters.md.
+//
+// `from (...)` stays on every line (symphony_deviations.md row 1 is specific to a
+// `value_range` inside `#( ... )`, which this is not). What `from` CANNOT express
+// is a relation between parameters (ron vs. roff) or a bound stated in terms of a
+// discipline macro (vknee vs. `VOLTAGE_ABSTOL`); both live in VMAX2_DIODE's
+// `initial` guard.
+//
+// THE TWO NUMBERS THAT MATTER, AND WHAT THEY MEAN TOGETHER. vfwd and vknee are
+// not independent knobs -- their RATIO sets the junction's saturation current:
+//
+//     Is = (gon - goff) * vknee * ln(1 + exp(-vfwd/vknee))
+//        ~ (gon - goff) * vknee * exp(-vfwd/vknee)
+//
+// which is exactly a SPICE diode's Is, with vknee playing exactly the role of
+// n*Vt. That one formula is the whole configuration space:
+//
+//     vfwd    vknee    what it is                          Is        reverse floor
+//     -----   ------   ---------------------------------   -------   -------------
+//     25m     1m       ideal-diode OR-ing controller       248 fA    roff
+//     700m    26m      silicon PN junction (n=1, 300 K)    942 fA    roff
+//     300m    26m      Schottky                            4.53 uA   Is (correctly)
+//     2m      1m       DEGENERATE -- not a diode           2.3 mA    Is (nonsense)
+//
+// The Schottky row is not a failure: a Schottky's leakage genuinely is microamps
+// and the model gets it from these same two numbers. That is why the guard in
+// VMAX2_DIODE reports Is rather than forbidding a large one -- there is no
+// threshold that separates "leaky diode" from "wrong parameters" without knowing
+// which part is being modelled.
+//
+// Defaults are an ideal-diode OR-ing controller of the LM74700/LTC4357 class
+// (a 25 mV regulated forward drop before the pass FET goes fully on, 56 mOhm
+// Rds(on), ~300 uA quiescent). Override from the netlist that instantiates this.
+
+// --- conducting path ---
+parameter real ron   = 56m   from (0:inf);   // series resistance of the conducting path [Ohm] -- the FET's Rds(on), or a real diode's bulk resistance, which is usually much larger
+parameter real roff  = 100M  from (0:inf);   // blocked-path resistance [Ohm]; finite ON PURPOSE, a node with no DC path is a convergence hazard
+
+// --- junction ---
+// vfwd is the forward threshold: VMAX = max(INPUT) - vfwd - Iload*ron once the
+// junction is well into conduction. UNLOADED the drop is NOT vfwd but
+// vfwd - vknee*ln(gon*vknee/I_leak) -- 8.1 mV at these defaults, not 25 mV --
+// because a junction passing only nanoamps sits far below its threshold. That is
+// correct diode behaviour and the single most likely thing to be misread as a bug.
+parameter real vfwd  = 25m   from [0:inf);   // forward threshold [V]. 0 is legal and reachable: it is the no-threshold corner, where reverse blocking degrades to VMAX2_SMOOTH's level (see stimuli/VMAX2_DIODE.md sequence 6)
+// vknee is n*Vt: the width of the turn-on knee, and the decade slope of the
+// subthreshold exponential. Floored at 10*`VOLTAGE_ABSTOL in the module -- below
+// that the knee is narrower than any Newton iterate can land inside and the
+// junction degrades into a hard switch (pitfalls/smoothing.md Rule 1). `from`
+// cannot carry that bound because it is a macro.
+parameter real vknee = 1m    from (0:inf);   // turn-on knee width / n*Vt [V]
+
+// --- supply ---
+parameter real iq    = 300u  from [0:inf);   // quiescent current drawn from VINT [A]. For the ideal-diode configuration this is the controller's own supply draw -- the term a passive diode-OR does not have

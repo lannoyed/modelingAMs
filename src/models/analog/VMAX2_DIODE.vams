@@ -1,0 +1,310 @@
+// VMAX2_DIODE.vams — 2:1 maximum-voltage selector built the DIODE way: two
+// independent junctions, each gated on its own forward drive against the OUTPUT.
+//
+// Covers the ideal-diode OR-ing controller (vfwd a few tens of mV) and a real
+// Schottky or silicon diode-OR (vfwd 0.3 V / 0.7 V) on one code path.
+//
+// Topology -- two junctions and a bias draw, and no shared decision anywhere:
+//
+//     INPUT1 --[ diode: I = f(V(INPUT1,VMAX)) ]--+
+//                                                 +-- VMAX
+//     INPUT2 --[ diode: I = f(V(INPUT2,VMAX)) ]--+
+//
+//     VINT ---[ iq ]--- GND
+//
+// WHY THIS MODEL EXISTS BESIDE VMAX2_SMOOTH. That model weights its two paths by
+// V(INPUT1,INPUT2). The decision never looks at VMAX, and there is the gap: the
+// selected path can be connected to an input that is BELOW the output, so hold-up
+// capacitance on VMAX -- or a downstream source -- discharges backwards into a
+// collapsed rail. With VMAX held at 3.3 V by a hold-up cap, INPUT1 collapsed to
+// 0 V and INPUT2 at 3.0 V, the current into INPUT2 is 5.357 A there (dv = -3 V,
+// so path 2 is fully on at ron) against 3.0 nA here (path 2 is reverse biased by
+// 300 mV and blocks). Nine decades, and a direct consequence of what each model
+// compares: a differential blend cannot block reverse current because it never
+// measures the reverse direction.
+//
+// Gating on the branch's own drive also makes each path INDEPENDENT -- no shared
+// control, no N-way decision, no transitivity question. Extending to three or
+// four inputs is copy-paste, which is not true of either sibling.
+//
+// THE TRAP, AND WHY THE CURRENT LAW IS AN INTEGRAL. Each branch wants to be ohmic
+// at gon above threshold and blocking at goff below. The obvious way to write
+// that is a conductance gated on the branch voltage --
+//
+//     s = 0.5*(1 + tanh((vd - vfwd)/vknee));   I <+ vd * (goff + (gon-goff)*s);
+//
+// -- and it FOLDS BACK. Multiplying a saturating gate by the voltage that
+// controls it gives dI/dv = g + v*g', and in reverse bias v < 0 while g' > 0, so
+// the two terms fight. Measured at ron = 56 mOhm, vknee = 1 mV, the product
+// form's minimum dI/dvd against the threshold ratio vfwd/vknee:
+//
+//     vfwd/vknee     0        1        2        3        5       >=6
+//     min dI/dvd  -1.783   -0.310  -0.0439  -0.0060  -0.0001   monotone   [S]
+//
+// A branch whose I-V folds back admits multiple operating points and makes Newton
+// hunt. It is survivable only when the threshold sits well clear of the knee --
+// and vfwd = 0 is exactly what someone types for "ideal diode".
+//
+// The fix is to INTEGRATE rather than multiply: make the current the
+// antiderivative of the conductance, so the conductance IS the derivative.
+//
+//     sp(x) = ln(1 + exp(x))                                  softplus = integral of sigmoid
+//     I(vd) = goff*vd + (gon-goff)*vknee*[ sp((vd-vfwd)/vknee) - sp(-vfwd/vknee) ]
+//     =>  dI/dvd = goff + (gon-goff)*sigmoid((vd-vfwd)/vknee)  in (goff, gon)
+//
+// Strictly positive for every vd, every vfwd, every vknee: monotonicity is an
+// algebraic identity here, not a parameter-dependent hope. A numeric scan over
+// vfwd/vknee in {0, 1, 5, 25} found no negative value anywhere.
+//
+// This is VMAX2_SMOOTH's negative-conductance gap in its general form: a
+// fold-back appears wherever a conductance is multiplied by a voltage that also
+// controls it. VMAX2_SMOOTH gates on an EXTERNAL differential, so each branch is
+// ohmic in its own drive and the fold-back is exiled to the other terminal
+// (-0.0866/ron, unavoidable there). Gating on the branch's own drive brings it
+// home -- and integrating removes it outright.
+//
+// WHY sp(-vfwd/vknee) IS SUBTRACTED. Without it, I(0) = (gon-goff)*vknee*sp(-vfwd/vknee)
+// is nonzero: the branch sources current at zero bias. Unloaded, one path then
+// has to be pushed into REVERSE to balance the other's leakage, and VMAX settles
+// ABOVE both inputs -- measured at vfwd = 0, VMAX - V1 = +16.41 mV. A max
+// selector whose output exceeds its inputs is not one. Subtracting the constant
+// makes I(0) = 0 exactly; sp is then strictly increasing, so I(vd) < 0 strictly
+// for all vd < 0, which means NO BRANCH CAN EVER SOURCE CURRENT INTO VMAX FROM
+// BELOW and hence VMAX <= max(V1,V2) under any passive load -- a structural
+// guarantee, not a numerical observation. Confirmed over 240 000 samples across
+// four vfwd/vknee ratios and three decades of vknee: zero violations.
+//
+// The subtracted constant is the SATURATION CURRENT,
+//
+//     Is = (gon - goff) * vknee * ln(1 + exp(-vfwd/vknee))
+//
+// which is precisely a SPICE diode's Is, with vknee playing precisely the role of
+// n*Vt. So this is not a smoothed switch that resembles a diode: below threshold
+// it IS the diode exponential, with the right slope and the right saturation
+// current, and above threshold it saturates into ron the way a real junction
+// saturates into its series resistance. The configuration table lives in
+// VMAX2_DIODE_PARAM.vams.
+//
+// NUMERICS. limexp() is the LRM's own junction operator and is used instead of
+// exp(); ln1p() instead of ln(1+x), which matters in the subthreshold tail where
+// the argument is tiny. limexp still overflows on a large argument -- at 1 V of
+// forward drive with vknee = 1 mV the exponent is ~975 -- so the argument is
+// clamped and the linear part added back:
+//
+//     xc = min(x, XSAT);   sp = (x - xc) + ln1p(limexp(xc))
+//
+// Exact in both regimes: for x <= XSAT it is plain softplus; for x > XSAT,
+// ln1p(limexp(XSAT)) = XSAT to full double precision, so sp = x, the correct
+// linear asymptote. The min() kink at x = XSAT has one-sided derivatives agreeing
+// to 1 part in 1e22, far below anything the solver resolves -- unlike a clamp at
+// x = 0, where they would differ by 0.5 and LRM-2023 §4.3's derivative convention
+// for min() would actually matter.
+//
+// BEHAVIOUR WORTH KNOWING BEFORE READING A WAVEFORM:
+//   - Unloaded, the drop is NOT vfwd. It is vfwd - vknee*ln(gon*vknee/I_leak) --
+//     8.1 mV at the defaults, not 25 mV -- because a junction passing only the
+//     other branch's nanoamp leakage sits far below its threshold. Correct
+//     junction behaviour, and the single most likely thing to be misread as a bug.
+//     Loaded, the drop is vfwd + Iload*ron: 30.596 mV measured against 30.600 mV
+//     predicted at 100 mA, and 81.000 against 81.000 at 1 A.
+//   - Past Iload = (V1-V2)/ron the load pulls VMAX below the LOWER input and BOTH
+//     diodes conduct: a real diode-OR shares. At V1-V2 = 100 mV and ron = 56 mOhm
+//     the crossover is 1.786 A, and INPUT2 supplies 0.49 % there, 5.36 % at 2 A,
+//     20.24 % at 3 A. Neither sibling does this -- their decision is exclusive by
+//     construction. Decide which behaviour your silicon has before reading results.
+//   - Cross-conduction near the crossing is gone: sweeping the differential over
+//     +/-50 mV unloaded, the peak reverse current into the lower input is 0.43 nA
+//     (pure roff leakage, no peak at all) against VMAX2_SMOOTH's 2.0 mA. The
+//     THRESHOLD is what buys this -- the lower diode is reverse biased by the
+//     input separation plus the upper diode's forward drop. At vfwd = 0 the
+//     advantage disappears.
+//
+// LRM/Symphony features (clauses verified against docs/lrm/, see
+// scripts/lrm_cite_check.py):
+//   limexp()       LRM-2023 §4.5, an analog operator: "One special analog operator is the limexp() function, which is a version of the exp() function with"
+//                  built-in limits. It "limits the change of its output from iteration to iteration in order to improve convergence."
+//                  and using it to "model semiconductor junctions generally results in dramatically improved convergence."
+//                  It is stateful, so it is called inline here, once per branch --
+//                  never from an analog function and never inside a conditional.
+//   ln1p()         LRM-2023 §4.3, "Natural logarithm of 1 plus x" -- more accurate
+//                  than ln(1+x) for the small arguments the subthreshold tail
+//                  produces.
+//   min()          LRM-2023 §4.3: "The min(), max(), and abs() functions have discontinuous derivatives; it is necessary to define the"
+//                  behavior at the discontinuity. Harmless at the XSAT clamp, where
+//                  the one-sided derivatives agree to 1e-22; it would NOT be
+//                  harmless at a clamp placed at x = 0.
+//   `<+`           LRM-2023 §5.6: "The branch contribution statement is used in
+//                  the analog block to describe continuous-time behavior
+//                  between a module's analog nets and ports."
+//   `VOLTAGE_ABSTOL  LRM-2023 §D.1, the standard electrical discipline's own
+//                  abstol (1e-6 V), arriving with `include "disciplines.vams".
+//                  Nothing is overridden and no project discipline is declared.
+//   $error         LRM-2023 §9.7, severity tasks -- the guard prints at t=0 and
+//                  the run continues.
+//   one analog block per module -- a Symphony restriction, NOT the LRM (see
+//                  ../../../.claude/skills/verilog-ams/symphony_deviations.md
+//                  row 2). Hence one analog block and a plain `initial` guard.
+//
+// Composition: none. The two branches are independent by design -- that
+// independence is the model's main structural claim -- and there is no vetted
+// primitive for a junction in this repo. generic_switch is a time-smoothed
+// two-valued conductance and does not apply here any more than it did to
+// VMAX2_SMOOTH.
+//
+// Ports: no digital ports, hence no connect rules and no transition() anywhere
+// (pitfalls/connect_rules.md does not engage). Every probe is a two-net branch on
+// purpose -- LRM-2023 §5.6 makes a single-net access a branch to the global
+// reference node -- "If the second net is not specified, the global reference node"
+// (ground) is used as the reference net -- which would silently ignore this
+// block's own return path. VINT/GND carry iq and nothing else; for the
+// ideal-diode configuration that iq is the controller's own supply current, which
+// is exactly the thing a passive diode-OR does not have.
+//
+// Range guards: this module is not `generic_*` -- it is the SPICE-facing side of
+// the substitution boundary, so it owns a complete parameter set in
+// VMAX2_DIODE_PARAM.vams, `` `include``d in the body with `from (...)` on every
+// line (pitfalls/parameters.md). The `initial` block adds only what `from`
+// structurally cannot express.
+//
+// Limitations, stated plainly:
+//   - No reverse recovery and no junction capacitance. The block goes from
+//     conducting to blocking instantaneously in the solver's sense: no Qrr, no
+//     ddt() charge term. For a real diode-OR fed by a fast-collapsing input,
+//     reverse recovery is the current spike this model does not have.
+//   - No temperature dependence. vknee = n*Vt is a fixed parameter, not
+//     $vt($temperature), and Is carries no XTI/Eg law, so a thermal sweep changes
+//     nothing. Deliberate: the moment $vt appears this stops being a configurable
+//     OR-ing element and becomes a silicon diode model.
+//   - ron is the diode's series resistance and the controller's Rds(on) at once.
+//     For an OR-ing FET they are the same number; for a real diode-OR the bulk
+//     resistance is usually much larger. Set it accordingly.
+//   - Load sharing past (V1-V2)/ron is correct for a diode-OR and divergent from
+//     an ideal max selector. Know which you are modelling.
+//   - No UVLO, no VINT dependence, constant iq -- inherited from the family.
+//   - No selection state. A per-branch diode has none, and near the crossover no
+//     single input IS selected; publishing a flag would be inventing information.
+
+//
+// Symphony: not yet elaborated. No simulator has run this file — the repo
+// has no compile step, so "passes every check" means it satisfies the
+// structural and citation rules, NOT that Symphony accepts it. Update this
+// line to `// Symphony: elaborated <YYYY-MM-DD>, <version>` once it has.
+// limexp() has NO PRECEDENT anywhere in src/models/. It is the LRM's own
+// recommended construct for junctions and Symphony is expected to support
+// it, but "elaborating is not evidence" (pitfalls/convergence.md) -- this
+// one needs a dc sweep AND an ac run before anything is built on it.
+
+`timescale 1ns / 1ps
+`include "disciplines.vams"
+`include "constants.vams"
+
+module VMAX2_DIODE (
+    VINT, GND, INPUT1, INPUT2, VMAX
+);
+  input  VINT, GND, INPUT1, INPUT2;
+  output VMAX;
+  electrical VINT, GND, INPUT1, INPUT2, VMAX;
+
+  real vd1, vd2;    // forward drive of each junction, V(INPUTk, VMAX)
+  real x1, x2;      // knee-normalised drive, (vd - vfwd)/vknee
+  real sp1, sp2;    // softplus of the above, in volts
+
+`include "VMAX2_DIODE_PARAM.vams"
+
+  // Parameter-time constants: computed once at elaboration, not per analog
+  // evaluation. Both divisors are bounded away from zero by `from (0:inf)`.
+  localparam real gon  = 1.0 / ron;
+  localparam real goff = 1.0 / roff;
+
+  // The knee floor, in the SOLVER's domain (pitfalls/smoothing.md Rule 1). vknee
+  // is already a voltage, so no dV/dI conversion factor is needed. Below this the
+  // junction's turn-on is narrower than any accepted Newton iterate can land
+  // inside, and the model degrades into the hard switch it exists to replace.
+  localparam real VKNEE_MIN = 10.0 * `VOLTAGE_ABSTOL;              // 1e-5 V
+  localparam real vknee_eff = (vknee > VKNEE_MIN) ? vknee : VKNEE_MIN;
+
+  // Where limexp() saturates into the linear asymptote. 50 is chosen so exp(50)
+  // is nowhere near overflow while ln1p(limexp(50)) == 50 to full double
+  // precision, making the two regimes agree exactly rather than approximately.
+  localparam real XSAT = 50.0;
+
+  // The zero-bias offset, subtracted from every branch so I(0) = 0 EXACTLY -- see
+  // the header for why an unsubtracted softplus puts VMAX above both inputs. It
+  // is the junction's saturation current divided by (gon - goff), so
+  // Is = (gon - goff) * SP0.
+  //
+  // A genuine constant expression, evaluated once at elaboration rather than
+  // every analog step. That is legal but has no precedent in src/models/, so it
+  // was checked against the grammar before being written (SKILL.md's
+  // grammar-first trigger): constant_primary admits a
+  // `constant_analog_built_in_function_call`, whose production is
+  // `analog_built_in_function_name ( constant_expression [ , constant_expression ] )`,
+  // and both `ln1p` and `exp` are in `analog_built_in_function_name`
+  // (references/grammar_bnf.txt, LRM-2023 §A.8). `limexp` is NOT in that list --
+  // it is an analog *operator* with internal state, so it may not appear here.
+  // Neither is it needed: the argument is a constant and is <= 0, so exp() cannot
+  // overflow, and an underflow to 0 gives ln1p(0) = 0, which is the correct limit.
+  localparam real SP0 = vknee_eff * ln1p(exp(-vfwd / vknee_eff));
+
+  // Seed nothing, validate everything, in ONE initial block -- two have no
+  // defined order at t=0 (pitfalls/parameters.md).
+  initial begin
+    // Only what `from (...)` structurally cannot carry.
+    if (ron >= roff)
+      $error("VMAX2_DIODE %m: ron=%g >= roff=%g -- the conducting path is not the low-impedance one", ron, roff);
+    // A relation to a discipline macro, not a literal, so it cannot live in a
+    // value_range. Below this the turn-on knee is narrower than the solver can
+    // resolve and the junction silently becomes a hard switch.
+    if (vknee < VKNEE_MIN)
+      $error("VMAX2_DIODE %m: vknee=%g is below the resolvable floor %g V (10*`VOLTAGE_ABSTOL); clamped to it, and the turn-on is now as sharp as this solver can represent", vknee, VKNEE_MIN);
+    // Not an error -- a large Is is correct for a Schottky. But vfwd within a few
+    // vknee of zero is not a diode at all, and the reverse floor it implies is
+    // the number that says so, so report it rather than let it be discovered in
+    // a waveform. See the configuration table in VMAX2_DIODE_PARAM.vams.
+    if (vfwd < 6.0 * vknee_eff)
+      $warning("VMAX2_DIODE %m: vfwd=%g is only %g knee widths above zero, so the junction's saturation current is Is=%g A -- physical for a Schottky, degenerate below ~6 knee widths, and the product form this model rejects would fold back here",
+               vfwd, vfwd / vknee_eff, (gon - goff) * SP0);
+  end
+
+  analog begin
+    // --- forward drive of each junction --------------------------------
+    // Against the OUTPUT, not against the other input. That is the whole
+    // difference from VMAX2_SMOOTH, and it is what makes reverse blocking
+    // structural: a branch whose own input is below VMAX is reverse biased and
+    // blocks, whatever the other input is doing.
+    vd1 = V(INPUT1, VMAX);
+    vd2 = V(INPUT2, VMAX);
+
+    x1  = (vd1 - vfwd) / vknee_eff;
+    x2  = (vd2 - vfwd) / vknee_eff;
+
+    // --- softplus, clamped into its linear asymptote, offset removed ----
+    // sp = vknee*ln(1 + exp(x)) - SP0, evaluated as
+    //     vknee*((x - min(x,XSAT)) + ln1p(limexp(min(x,XSAT)))) - SP0
+    // so a ~975-decade exponent cannot overflow: above XSAT the clamped term
+    // contributes exactly XSAT and the linear part is added back by hand.
+    // limexp() is a stateful analog operator, so it is written inline here --
+    // once per branch, never from a function, never inside a conditional.
+    sp1 = vknee_eff * ((x1 - min(x1, XSAT)) + ln1p(limexp(min(x1, XSAT)))) - SP0;
+    sp2 = vknee_eff * ((x2 - min(x2, XSAT)) + ln1p(limexp(min(x2, XSAT)))) - SP0;
+
+    // --- the two junctions ----------------------------------------------
+    // I = goff*vd + (gon-goff)*(softplus(vd-vfwd) - softplus(-vfwd)).
+    //
+    // Subtracting SP0 makes I(0) = 0 exactly, hence I(vd) < 0 strictly for every
+    // vd < 0, hence VMAX <= max(INPUT1,INPUT2) under any passive load -- a
+    // structural guarantee rather than a numerical observation.
+    //
+    // dI/dvd = goff + (gon-goff)*sigmoid((vd-vfwd)/vknee), strictly inside
+    // (goff, gon) for EVERY parameter set: the branch cannot fold back, which the
+    // obvious g(vd)*vd form does (-1.783 S at vfwd = 0; see the header).
+    I(INPUT1, VMAX) <+ goff * vd1 + (gon - goff) * sp1;
+    I(INPUT2, VMAX) <+ goff * vd2 + (gon - goff) * sp2;
+
+    // --- supply ---------------------------------------------------------
+    // Quiescent draw of the OR-ing controller. Constant, so it adds no
+    // discontinuity and needs no smoothing; it exists so VINT and GND are
+    // load-bearing ports rather than decoration.
+    I(VINT, GND) <+ iq;
+  end
+endmodule

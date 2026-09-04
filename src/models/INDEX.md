@@ -14,6 +14,7 @@ the rest stand in for a SPICE subcircuit and own a complete parameter set in a
 | Model | Class | Kind | Purpose |
 |-------|-------|------|---------|
 | [`VMAX2`](VMAX2.vams) | analog | SPICE-facing | 2:1 maximum-voltage selector ("auctioneering" power-path mux) |
+| [`VMAX2_DIODE`](VMAX2_DIODE.vams) | analog | SPICE-facing | 2:1 maximum-voltage selector built the DIODE way: two independent junctions, each gated on its own forward drive against the OUTPUT |
 | [`VMAX2_SMOOTH`](VMAX2_SMOOTH.vams) | analog | SPICE-facing | 2:1 maximum-voltage selector ("auctioneering" power-path mux) with CONTINUOUS commutation and no control signals |
 | [`VMAX3`](VMAX3.vams) | analog | SPICE-facing | 3:1 maximum-voltage selector ("auctioneering" power-path mux) |
 | [`generic_vlim_isource`](generic_vlim_isource.vams) | analog | `generic_*` | voltage-limited (compliance-limited) current source, two-terminal, conservative, with rail-referred compliance |
@@ -47,6 +48,26 @@ the rest stand in for a SPICE subcircuit and own a complete parameter set in a
 | `vtol` | `1m` | `from [0:inf)` |
 | `prio` | `1` | `from [1:2]` |
 | `tdead_ns` | `5000` | `from [0:inf)` |
+| `iq` | `300u` | `from [0:inf)` |
+
+## `VMAX2_DIODE`
+
+`src/models/analog/VMAX2_DIODE.vams` — strategy: `docs/models/VMAX2_DIODE.md`, stimuli: `stimuli/VMAX2_DIODE.md`
+
+| Port | Direction | Discipline / net |
+|------|-----------|------------------|
+| `VINT` | input | `electrical` |
+| `GND` | input | `electrical` |
+| `INPUT1` | input | `electrical` |
+| `INPUT2` | input | `electrical` |
+| `VMAX` | output | `electrical` |
+
+| Parameter | Default | Range |
+|-----------|---------|-------|
+| `ron` | `56m` | `from (0:inf)` |
+| `roff` | `100M` | `from (0:inf)` |
+| `vfwd` | `25m` | `from [0:inf)` |
+| `vknee` | `1m` | `from (0:inf)` |
 | `iq` | `300u` | `from [0:inf)` |
 
 ## `VMAX2_SMOOTH`
